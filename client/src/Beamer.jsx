@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { useStore, useRemaining, useHostAuth, fmt, LETTERS, COLORS } from './net.js';
 import { Login } from './Host.jsx';
+import { QuestionView } from './Views.jsx';
 import { SFX } from './sfx.js';
 import { quip, revealQuip } from './quips.js';
 
@@ -110,20 +111,7 @@ export default function Beamer() {
 
           {phase === 'question' && q && <>
             <div className="wipe" style={{ background: 'var(--c)' }} />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span className="muted" style={{ fontSize: 22, fontWeight: 600, width: 420 }}>{q.topic} · Frage {q.qi + 1} von {q.n}</span>
-              <div className={secs <= 5 ? 'pulse' : ''} style={{ width: 104, height: 104, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: `conic-gradient(${secs <= 5 ? 'var(--a)' : 'var(--b)'} ${(rem / (state.duration || 1)) * 360}deg, #2c3443 0)` }}>
-                <div className="display" style={{ width: 86, height: 86, borderRadius: '50%', background: 'var(--panel)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 36 }}>{secs}</div>
-              </div>
-              <span className="muted" style={{ fontSize: 22, fontWeight: 600, width: 420, textAlign: 'right' }}>{state.answered} von {state.playerCount} haben geantwortet</span>
-            </div>
-            <h2 className="slam" style={{ fontSize: 56, textAlign: 'center', textWrap: 'balance', animationDelay: '.3s' }}>{q.text}</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 20, flex: 1 }}>
-              {q.answers.map((a, k) => (
-                <div key={k} className="ans up" style={{ background: COLORS[k], animationDelay: `${0.55 + k * 0.1}s` }}><span className="k">{LETTERS[k]}</span>{a}</div>
-              ))}
-            </div>
+            <QuestionView q={q} secs={secs} ratio={rem / (state.duration || 1)} answered={`${state.answered} von ${state.playerCount} haben geantwortet`} />
           </>}
 
           {phase === 'reveal' && q && <>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { socket, useStore, useRemaining, call, fmt, LETTERS, COLORS } from './net.js';
 import { quip } from './quips.js';
+import { PhoneAnswers } from './Views.jsx';
 
 const TOKEN = 'quiz.token';
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -94,15 +95,7 @@ export default function Player() {
     );
   } else if (phase === 'question' && q) {
     body = myPick === undefined || myPick === null ? (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
-        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--paper-mute)' }}>Frage {q.qi + 1} von {q.n} · noch {Math.ceil(rem / 1000)} s</span>
-        <span style={{ fontWeight: 800, fontSize: 18, lineHeight: 1.3 }}>{q.text}</span>
-        {q.answers.map((a, k) => (
-          <button key={k} className="pick up" style={{ background: COLORS[k], animationDelay: `${k * 0.08}s` }} onClick={() => answer(k)}>
-            <span className="display" style={{ fontSize: 26, width: 30 }}>{LETTERS[k]}</span>{a}
-          </button>
-        ))}
-      </div>
+      <PhoneAnswers q={q} onPick={answer} note={`Frage ${q.qi + 1} von ${q.n} · noch ${Math.ceil(rem / 1000)} s`} />
     ) : (
       <div className="center pop"><h2 style={{ fontSize: 30 }}>Antwort gesendet</h2><p style={{ color: 'var(--paper-mute)', fontSize: 18 }}>Du hast {LETTERS[myPick]} gewählt. Warte auf die anderen …</p></div>
     );

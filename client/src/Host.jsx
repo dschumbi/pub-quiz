@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
+import { QuestionView, PhoneAnswers, MiniStage } from './Views.jsx';
 
 export function Login({ title, auth }) {
   const [pw, setPw] = useState('');
@@ -100,6 +101,7 @@ function Editor({ auth }) {
   const [sel, setSel] = useState({ t: 0, q: 0 });
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
+  const [replay, setReplay] = useState(0);
   useEffect(() => { if (!dirty) setDraft(auth.quiz); }, [auth.quiz]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!draft) return null;
 
@@ -112,6 +114,8 @@ function Editor({ auth }) {
     const r = await call('host:save', { quiz: draft });
     if (r.ok) { setDirty(false); setMsg('Gespeichert.'); } else setMsg(r.error || 'Speichern hat nicht geklappt.');
   };
+  const pq = q && { topic: topic.name || 'Ohne Thema', qi: sel.q, n: topic.questions.length, text: q.text || 'Ohne Text', answers: q.answers.map((x) => x || '…') };
+  const long = q && (q.text.length > 110 || q.answers.some((x) => x.length > 40));
   const num = (k) => (e) => edit((d) => { d.settings[k] = Number(e.target.value); });
 
   return (
@@ -188,6 +192,32 @@ function Editor({ auth }) {
           <button className="btn btn-primary" disabled={!dirty || locked} onClick={save}>Speichern</button>
         </div>
       </main>
+
+      {q && <section className="card" style={{ flex: '1 1 100%', display: 'flex', flexDirection: 'column', gap: 14 }} aria-label="Vorschau">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <h3 style={{ fontSize: 20 }}>Vorschau</h3>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className="muted" style={{ fontSize: 14 }}>Richtig ist {LETTERS[q.correct]}{q.answers[q.correct] ? `: ${q.answers[q.correct]}` : ''}</span>
+            <button className="btn btn-ghost" onClick={() => setReplay((n) => n + 1)}>Animation abspielen</button>
+          </div>
+        </div>
+        <div key={`${sel.t}-${sel.q}-${replay}`} style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <div style={{ flex: '999 1 480px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span className="label">Beamer</span>
+            <MiniStage><QuestionView q={pq} secs={draft.settings.answerSec} ratio={1} answered="0 von 42 haben geantwortet" /></MiniStage>
+          </div>
+          <div style={{ flex: '1 0 260px', maxWidth: 300, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span className="label">Handy</span>
+            <div style={{ height: 560, borderRadius: 32, border: '8px solid #05070a', overflow: 'hidden' }}>
+              <div className="phone" style={{ height: '100%' }}>
+                <div className="phone-top" style={{ paddingTop: 12 }}><span>Pub-Quiz</span><span>Sam · 0</span></div>
+                <div className="phone-body" style={{ padding: 14 }}><PhoneAnswers q={pq} note={`Frage ${pq.qi + 1} von ${pq.n} · noch ${draft.settings.answerSec} s`} /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {long && <p className="err" style={{ margin: 0 }}>Achtung: Lange Texte können auf dem Beamer umbrechen oder zu eng werden. Prüfe die Vorschau.</p>}
+      </section>}
     </div>
   );
 }
