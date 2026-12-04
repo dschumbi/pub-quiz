@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { Server } from 'socket.io';
 import { Game } from './game.js';
-import { loadQuiz, saveQuiz, sanitizeQuiz } from './store.js';
+import { loadLibrary, saveLibrary, sanitizeQuiz, newId } from './store.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const PROD = process.env.NODE_ENV === 'production';
@@ -18,7 +18,10 @@ if (!process.env.HOST_PASSWORD) {
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 256 * 1024, cors: PROD ? undefined : { origin: true } });
-const game = new Game(io, await loadQuiz());
+const lib = await loadLibrary();
+const activeQuiz = () => lib.quizzes.find((q) => q.id === lib.active);
+const game = new Game(io, activeQuiz());
+const running = () => !['lobby', 'final'].includes(game.phase);
 
 const dist = path.resolve('dist');
 app.get('/healthz', (_req, res) => res.json({ ok: true, phase: game.phase, players: game.players.size }));
@@ -54,20 +57,51 @@ io.on('connection', (socket) => {
     socket.data.host = true;
     socket.join('host');
     socket.emit('host', game.hostState());
-    reply(ack, { ok: true, quiz: game.quiz, previewKey: PREVIEW_KEY });
+    reply(ack, { ok: true, library: lib, previewKey: PREVIEW_KEY });
   });
 
   const hostOnly = (fn) => (data, ack) => {
     if (!socket.data.host) return reply(ack, { ok: false, error: 'Nicht angemeldet.' });
-    Promise.resolve(fn(data || {})).then((error) => reply(ack, error ? { ok: false, error } : { ok: true }))
+    // fn gibt einen Fehlertext zurück, ein Objekt mit Zusatzdaten oder nichts
+    Promise.resolve(fn(data || {})).then((r) => reply(ack, typeof r === 'string' ? { ok: false, error: r } : { ok: true, ...(r || {}) }))
       .catch((e) => { console.error(e); reply(ack, { ok: false, error: 'Serverfehler.' }); });
   };
+  const commit = async () => { await saveLibrary(lib); io.to('host').emit('library', lib); };
   socket.on('host:save', hostOnly(async ({ quiz }) => {
-    if (!['lobby', 'final'].includes(game.phase)) return 'Speichern geht nur vor oder nach dem Spiel.';
-    game.quiz = sanitizeQuiz(quiz);
-    await saveQuiz(game.quiz);
+    const q = sanitizeQuiz(quiz);
+    const i = lib.quizzes.findIndex((x) => x.id === q.id);
+    if (q.id === lib.active && running()) return 'Das laufende Quiz kann erst nach dem Spiel gespeichert werden.';
+    if (i < 0) return 'Dieses Quiz gibt es nicht mehr.';
+    lib.quizzes[i] = q;
+    if (q.id === lib.active) { game.quiz = q; game.toLobby(); }
+    await commit();
+    return null;
+  }));
+  socket.on('host:create', hostOnly(async ({ from }) => {
+    if (lib.quizzes.length >= 100) return 'Mehr als 100 Quizze gehen nicht.';
+    const src = typeof from === 'string' && lib.quizzes.find((x) => x.id === from);
+    const q = sanitizeQuiz(src
+      ? { ...structuredClone(src), id: newId(), name: `${src.name} (Kopie)`.slice(0, 60) }
+      : { id: newId(), name: 'Neues Quiz', settings: activeQuiz().settings, topics: [{ name: 'Erste Runde', questions: [{ text: '', answers: ['', '', '', ''], correct: 0 }] }] });
+    lib.quizzes.push(q);
+    await commit();
+    return { id: q.id };
+  }));
+  socket.on('host:delete', hostOnly(async ({ id }) => {
+    if (id === lib.active) return 'Das Quiz, das gespielt wird, kann nicht gelöscht werden.';
+    const i = lib.quizzes.findIndex((x) => x.id === id);
+    if (i < 0) return 'Dieses Quiz gibt es nicht mehr.';
+    lib.quizzes.splice(i, 1);
+    await commit();
+    return null;
+  }));
+  socket.on('host:activate', hostOnly(async ({ id }) => {
+    if (running()) return 'Das Quiz kann nur vor oder nach dem Spiel gewechselt werden.';
+    if (!lib.quizzes.some((x) => x.id === id)) return 'Dieses Quiz gibt es nicht mehr.';
+    lib.active = id;
+    game.quiz = activeQuiz();
     game.toLobby();
-    io.to('host').emit('quiz', game.quiz);
+    await commit();
     return null;
   }));
   socket.on('host:preview', hostOnly(({ q }) => {

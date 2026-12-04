@@ -1,11 +1,16 @@
-// Fragen und Einstellungen: eine JSON-Datei im Datenordner (in Coolify ein persistentes Volume).
+// Alle Quizze in einer JSON-Datei im Datenordner (in Coolify ein persistentes Volume).
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 const DIR = process.env.DATA_DIR || path.resolve('data');
-const FILE = path.join(DIR, 'quiz.json');
+const FILE = path.join(DIR, 'quizzes.json');
+const OLD_FILE = path.join(DIR, 'quiz.json'); // Stand vor mehreren Quizzen
+
+export const newId = () => crypto.randomBytes(6).toString('base64url');
 
 export const DEFAULT_QUIZ = {
+  name: 'Beispiel-Quiz',
   settings: { answerSec: 20, revealSec: 30, boardSec: 30 },
   topics: [
     { name: 'Allgemeinwissen', questions: [
@@ -31,6 +36,8 @@ export function sanitizeQuiz(q) {
   const s = (q && q.settings) || {};
   const topics = Array.isArray(q && q.topics) ? q.topics.slice(0, 30) : [];
   return {
+    id: q && typeof q.id === 'string' && /^[\w-]{4,24}$/.test(q.id) ? q.id : newId(),
+    name: str(q && q.name, 60).trim() || 'Ohne Namen',
     settings: {
       answerSec: int(s.answerSec, 5, 120, 20),
       revealSec: int(s.revealSec, 3, 120, 30),
@@ -47,18 +54,36 @@ export function sanitizeQuiz(q) {
   };
 }
 
-export async function loadQuiz() {
+const readJson = async (f) => JSON.parse(await fs.readFile(f, 'utf8'));
+
+/** Bringt die Bibliothek in Form: mindestens ein Quiz, eindeutige IDs, gültiges aktives Quiz. */
+export function sanitizeLibrary(lib) {
+  const seen = new Set();
+  const quizzes = (Array.isArray(lib && lib.quizzes) ? lib.quizzes.slice(0, 100) : []).map(sanitizeQuiz)
+    .map((q) => { while (seen.has(q.id)) q.id = newId(); seen.add(q.id); return q; });
+  if (!quizzes.length) quizzes.push(sanitizeQuiz(DEFAULT_QUIZ));
+  const active = quizzes.some((q) => q.id === (lib && lib.active)) ? lib.active : quizzes[0].id;
+  return { active, quizzes };
+}
+
+export async function loadLibrary() {
   try {
-    return sanitizeQuiz(JSON.parse(await fs.readFile(FILE, 'utf8')));
+    return sanitizeLibrary(await readJson(FILE));
   } catch (e) {
-    if (e.code !== 'ENOENT') console.warn('[store] quiz.json nicht lesbar, nehme Beispiel:', e.message);
-    return structuredClone(DEFAULT_QUIZ);
+    if (e.code !== 'ENOENT') console.warn('[store] quizzes.json nicht lesbar:', e.message);
+  }
+  try {
+    const old = sanitizeQuiz({ name: 'Mein Quiz', ...(await readJson(OLD_FILE)) });
+    console.log('[store] quiz.json übernommen als „Mein Quiz“');
+    return sanitizeLibrary({ active: old.id, quizzes: [old] });
+  } catch {
+    return sanitizeLibrary({});
   }
 }
 
-export async function saveQuiz(quiz) {
+export async function saveLibrary(lib) {
   await fs.mkdir(DIR, { recursive: true });
   const tmp = FILE + '.tmp';
-  await fs.writeFile(tmp, JSON.stringify(quiz, null, 2));
+  await fs.writeFile(tmp, JSON.stringify(lib, null, 2));
   await fs.rename(tmp, FILE);
 }

@@ -26,7 +26,7 @@ const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 
 const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
 const Icon = ({ d }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 
-function Live() {
+function Live({ auth }) {
   const { state, host } = useStore();
   const rem = useRemaining(state);
   const [msg, setMsg] = useState('');
@@ -46,6 +46,12 @@ function Live() {
             <h2 style={{ fontSize: 30 }}>{state.paused ? 'Pausiert' : PHASE[state.phase]}</h2>
             <span className="muted">{q ? `${q.topic} · Frage ${q.i + 1} von ${state.total}` : `${state.total} Fragen in ${state.topicCount} Runden`}</span>
           </div>
+          {auth.library && (timed
+            ? <span className="muted">Quiz: <b style={{ color: 'var(--ink)' }}>{state.title}</b></span>
+            : <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><span className="muted">Gespielt wird</span>
+              <select className="input" style={{ width: 'auto', maxWidth: '100%', fontWeight: 700 }} value={auth.library.active} onChange={(e) => act('host:activate', { id: e.target.value })}>
+                {auth.library.quizzes.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.topics.reduce((n, t) => n + t.questions.filter((y) => y.text.trim()).length, 0)} Fragen</option>)}
+              </select></label>)}
           {q && q.text && <p style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{q.text}</p>}
           {timed && <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="bar" style={{ flex: 1 }}><div style={{ width: `${(rem / (state.duration || 1)) * 100}%` }} /></div>
@@ -114,12 +120,17 @@ function PhoneQr({ url }) {
 
 function Editor({ auth }) {
   const { state } = useStore();
-  const [draft, setDraft] = useState(auth.quiz);
+  const lib = auth.library;
+  const [editId, setEditId] = useState(() => lib && lib.active);
+  const [draft, setDraft] = useState(null);
   const [sel, setSel] = useState({ t: 0, q: 0 });
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
   const [replay, setReplay] = useState(0);
-  useEffect(() => { if (!dirty) setDraft(auth.quiz); }, [auth.quiz]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [confirmDel, setConfirmDel] = useState(false);
+  const stored = lib && (lib.quizzes.find((x) => x.id === editId) || lib.quizzes.find((x) => x.id === lib.active));
+  // Ohne ungespeicherte Änderungen immer den Stand vom Server zeigen
+  useEffect(() => { if (stored && (!dirty || !draft || draft.id !== stored.id)) { setDraft(structuredClone(stored)); setDirty(false); } }, [stored, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const b = document.querySelector('.editor .qbtn[aria-current=true]'); if (b) b.scrollIntoView({ block: 'nearest' }); }, [sel.t, sel.q]);
   const sendPreview = draft && draft.topics[sel.t] && draft.topics[sel.t].questions[sel.q];
   const previewJson = sendPreview ? JSON.stringify({ topic: draft.topics[sel.t].name || 'Ohne Thema', qi: sel.q, n: draft.topics[sel.t].questions.length,
@@ -129,13 +140,28 @@ function Editor({ auth }) {
     const t = setTimeout(() => socket.emit('host:preview', { q: JSON.parse(previewJson) }), 250);
     return () => clearTimeout(t);
   }, [previewJson]);
-  if (!draft) return null;
+  if (!lib || !draft) return null;
 
   const edit = (fn) => { const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
   const topic = draft.topics[sel.t];
   const q = topic && topic.questions[sel.q];
   const total = draft.topics.reduce((s, t) => s + t.questions.length, 0);
-  const locked = state && !['lobby', 'final'].includes(state.phase);
+  const running = state && !['lobby', 'final'].includes(state.phase);
+  const isActive = draft.id === lib.active;
+  const locked = running && isActive;
+  const open = (id) => { setEditId(id); setSel({ t: 0, q: 0 }); setDirty(false); setMsg(''); setConfirmDel(false); };
+  const create = async (from) => {
+    const r = await call('host:create', { from });
+    if (r.ok) { open(r.id); setMsg(from ? 'Kopie angelegt.' : 'Neues Quiz angelegt.'); } else setMsg(r.error || 'Hat nicht geklappt.');
+  };
+  const remove = async () => {
+    const r = await call('host:delete', { id: draft.id });
+    if (r.ok) open(lib.active); else setMsg(r.error || 'Hat nicht geklappt.');
+  };
+  const activate = async () => {
+    const r = await call('host:activate', { id: draft.id });
+    setMsg(r.ok ? 'Dieses Quiz wird jetzt gespielt.' : r.error || 'Hat nicht geklappt.');
+  };
   const save = async () => {
     const r = await call('host:save', { quiz: draft });
     if (r.ok) { setDirty(false); setMsg('Gespeichert.'); } else setMsg(r.error || 'Speichern hat nicht geklappt.');
@@ -146,6 +172,42 @@ function Editor({ auth }) {
 
   return (
     <div className="editor">
+      <section className="card quizbar" aria-label="Quiz">
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div className="field" style={{ flex: '1 1 220px', maxWidth: 320 }}>
+            <label htmlFor="quizsel">Quiz</label>
+            <select id="quizsel" className="input" value={draft.id} disabled={dirty} title={dirty ? 'Erst speichern' : undefined} onChange={(e) => open(e.target.value)}>
+              {lib.quizzes.map((x) => <option key={x.id} value={x.id}>{x.name}{x.id === lib.active ? ' · wird gespielt' : ''}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ flex: '2 1 240px' }}>
+            <label htmlFor="quizname">Name</label>
+            <input id="quizname" className="input" maxLength={60} style={{ fontWeight: 700 }} value={draft.name} onChange={(e) => edit((d) => { d.name = e.target.value; })} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-ghost" disabled={dirty} onClick={() => create()}>+ Neues Quiz</button>
+            <button className="btn btn-ghost" disabled={dirty} onClick={() => create(draft.id)}>Duplizieren</button>
+            {!isActive && (confirmDel
+              ? <button className="btn btn-danger" onClick={() => { setConfirmDel(false); remove(); }}>Wirklich löschen?</button>
+              : <button className="btn btn-danger" onClick={() => setConfirmDel(true)}>Löschen</button>)}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className="label" style={{ fontSize: 14 }}>Ablauf pro Frage</span>
+            <span className="muted">Countdown 3 s</span>
+            {[['answerSec', 'Antwortzeit max.'], ['revealSec', 'Auflösung'], ['boardSec', 'Rangliste']].map(([k, l]) => (
+              <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>{l}
+                <input type="number" min="3" max="120" className="input" style={{ width: 72, height: 40, textAlign: 'center' }} value={draft.settings[k]} onChange={num(k)} /> s</label>
+            ))}
+          </div>
+          {isActive
+            ? <span className="badge">Wird gespielt</span>
+            : <button className="btn btn-primary" disabled={dirty || running} title={running ? 'Erst nach dem Spiel' : dirty ? 'Erst speichern' : undefined} onClick={activate}>Dieses Quiz spielen</button>}
+        </div>
+        <span className="muted" style={{ fontSize: 14 }}>Haben alle geantwortet, kommt die Auflösung sofort. Fragen ohne Text werden übersprungen.{dirty ? ' Zum Wechseln des Quiz erst speichern.' : ''}</span>
+      </section>
+
       <aside className="card">
         {draft.topics.map((t, ti) => (
           <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -234,20 +296,9 @@ function Editor({ auth }) {
           {long && <p className="err" style={{ margin: 0 }}>Achtung: Lange Texte können auf dem Beamer umbrechen oder zu eng werden. Prüfe die Vorschau.</p>}
         </section>}
 
-        <div className="field">
-          <span className="label">Ablauf für alle Fragen</span>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="muted">Countdown 3 s</span>
-            {[['answerSec', 'Antwortzeit max.'], ['revealSec', 'Auflösung'], ['boardSec', 'Rangliste']].map(([k, l]) => (
-              <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{l}
-                <input type="number" min="3" max="120" className="input" style={{ width: 76, textAlign: 'center' }} value={draft.settings[k]} onChange={num(k)} /> s</label>
-            ))}
-          </div>
-          <span className="muted" style={{ fontSize: 14 }}>Haben alle geantwortet, kommt die Auflösung sofort. Fragen ohne Text werden übersprungen.</span>
-        </div>
         <div className="savebar">
-          <span className={msg && msg !== 'Gespeichert.' ? 'err' : 'muted'} role="status">
-            {msg || (locked ? 'Während des Spiels kann nicht gespeichert werden.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.topics.length} Themen · ${total} Fragen`)}
+          <span className={msg && !/^(Gespeichert|Kopie|Neues Quiz|Dieses Quiz wird)/.test(msg) ? 'err' : 'muted'} role="status">
+            {msg || (locked ? 'Dieses Quiz läuft gerade. Speichern geht erst nach dem Spiel.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.name} · ${draft.topics.length} Themen · ${total} Fragen`)}
           </span>
           <button className="btn btn-primary" disabled={!dirty || locked} onClick={save}>Speichern</button>
         </div>
@@ -274,7 +325,7 @@ export default function Host() {
         </div>
         {!connected && <span className="err">Verbindung zum Server weg, verbinde neu …</span>}
       </header>
-      {tab === 'live' ? <Live /> : <Editor auth={auth} />}
+      {tab === 'live' ? <Live auth={auth} /> : <Editor auth={auth} />}
     </div>
   );
 }

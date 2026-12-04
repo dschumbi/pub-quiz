@@ -42,7 +42,7 @@ const PW = 'quiz.pw';
 /** Anmeldung für Moderation und Beamer. Das Passwort bleibt nur in diesem Tab gespeichert. */
 export function useHostAuth() {
   const [authed, setAuthed] = useState(false);
-  const [quiz, setQuiz] = useState(null);
+  const [library, setLibrary] = useState(null);
   const [error, setError] = useState('');
   const [previewKey, setPreviewKey] = useState('');
   useEffect(() => {
@@ -51,20 +51,20 @@ export function useHostAuth() {
       try { pw = sessionStorage.getItem(PW); } catch { /* privat */ }
       if (!pw) return;
       const res = await call('host:auth', { password: pw });
-      if (res.ok) { setAuthed(true); setQuiz(res.quiz); setPreviewKey(res.previewKey || ''); } else { setAuthed(false); setError(res.error || ''); }
+      if (res.ok) { setAuthed(true); setLibrary(res.library); setPreviewKey(res.previewKey || ''); } else { setAuthed(false); setError(res.error || ''); }
     };
-    const onQuiz = (q) => setQuiz(q);
+    const onLibrary = (l) => setLibrary(l);
     socket.on('connect', auth);
-    socket.on('quiz', onQuiz);
+    socket.on('library', onLibrary);
     if (socket.connected) auth();
-    return () => { socket.off('connect', auth); socket.off('quiz', onQuiz); };
+    return () => { socket.off('connect', auth); socket.off('library', onLibrary); };
   }, []);
   const login = async (password) => {
     setError('');
     const res = await call('host:auth', { password });
     if (!res.ok) { setError(res.error || 'Anmeldung fehlgeschlagen.'); return; }
     try { sessionStorage.setItem(PW, password); } catch { /* privat */ }
-    setAuthed(true); setQuiz(res.quiz); setPreviewKey(res.previewKey || '');
+    setAuthed(true); setLibrary(res.library); setPreviewKey(res.previewKey || '');
   };
-  return { authed, quiz, setQuiz, error, login, previewKey };
+  return { authed, library, error, login, previewKey };
 }

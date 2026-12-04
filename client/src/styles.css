@@ -4,7 +4,7 @@
 html,body,#root{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 h1,h2,h3,.display{font-family:'Archivo Black',Inter,sans-serif;font-weight:400;margin:0;line-height:1.08}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
 button:disabled{opacity:.45;cursor:not-allowed}
 :focus-visible{outline:3px solid var(--b);outline-offset:2px}
@@ -88,3 +88,6 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical}
 .bar>div{height:100%;background:var(--b);transition:width .2s linear}
 @media(min-width:900px){.editor aside{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}}
 .savebar{position:sticky;bottom:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 -20px -20px;padding:14px 20px;border-top:1px solid var(--line);background:var(--panel);border-radius:0 0 16px 16px}
+.quizbar{flex:1 1 100%;display:flex;flex-direction:column;gap:14px}
+select.input{appearance:auto;padding-right:10px}
+.badge{padding:8px 14px;border-radius:999px;background:var(--d);color:var(--paper-ink);font-weight:800;font-size:14px}

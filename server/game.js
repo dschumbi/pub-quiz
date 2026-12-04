@@ -169,7 +169,8 @@ export class Game {
       answered,
       board: this.phase === 'board' ? ranked.slice(0, 5).map(row) : null,
       podium: this.phase === 'final' ? ranked.slice(0, 3).map(row) : null,
-      settings: this.quiz.settings
+      settings: this.quiz.settings,
+      title: this.quiz.name
     };
   }
 
