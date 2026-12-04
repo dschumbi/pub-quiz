@@ -1,0 +1,215 @@
+import { useEffect, useState } from 'react';
+import { useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
+
+export function Login({ title, auth }) {
+  const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => { e.preventDefault(); setBusy(true); await auth.login(pw); setBusy(false); };
+  return (
+    <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <form onSubmit={submit} className="card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <h1 style={{ fontSize: 32 }}>{title}</h1>
+        <div className="field">
+          <label htmlFor="pw">Moderations-Passwort</label>
+          <input id="pw" className="input" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
+        </div>
+        {auth.error && <p role="alert" className="err" style={{ margin: 0 }}>{auth.error}</p>}
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Moment …' : 'Anmelden'}</button>
+      </form>
+    </div>
+  );
+}
+
+const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 'Frage läuft', reveal: 'Auflösung', board: 'Rangliste', final: 'Siegerehrung' };
+const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
+const Icon = ({ d }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+
+function Live() {
+  const { state, host } = useStore();
+  const rem = useRemaining(state);
+  const [msg, setMsg] = useState('');
+  const [confirm, setConfirm] = useState(null);
+  if (!state || !host) return <p className="muted">Lade …</p>;
+  const act = async (ev, data) => { setMsg(''); const r = await call(ev, data); if (!r.ok) setMsg(r.error || 'Hat nicht geklappt.'); };
+  const q = state.q;
+  const timed = !['lobby', 'final'].includes(state.phase);
+  const joinUrl = `${location.origin}/?pin=${host.pin}`;
+  const online = host.players.filter((p) => p.online).length;
+  const isLast = q && q.i >= state.total - 1;
+  return (
+    <div className="editor">
+      <main>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 }}>
+            <h2 style={{ fontSize: 30 }}>{state.paused ? 'Pausiert' : PHASE[state.phase]}</h2>
+            <span className="muted">{q ? `${q.topic} · Frage ${q.i + 1} von ${state.total}` : `${state.total} Fragen in ${state.topicCount} Runden`}</span>
+          </div>
+          {q && q.text && <p style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{q.text}</p>}
+          {timed && <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="bar" style={{ flex: 1 }}><div style={{ width: `${(rem / (state.duration || 1)) * 100}%` }} /></div>
+            <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700, whiteSpace: 'nowrap' }}>{Math.ceil(rem / 1000)} s</span>
+          </div>}
+          {state.phase === 'question' && <span>{state.answered} von {online} haben geantwortet. Haben alle geantwortet, kommt die Auflösung sofort.</span>}
+          {state.phase === 'board' && <span className="muted">{isLast ? 'Danach: Siegerehrung' : 'Danach: Countdown zur nächsten Frage'}</span>}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => act('host:advance')}>{state.phase === 'board' && isLast ? 'Zur Siegerehrung' : NEXT[state.phase]}</button>
+            {timed && <button className="btn btn-ghost" onClick={() => act('host:pause')}>{state.paused ? 'Weiterlaufen lassen' : 'Pause'}</button>}
+            {state.phase !== 'lobby' && (confirm === 'reset'
+              ? <button className="btn btn-danger" onClick={() => { setConfirm(null); act('host:reset'); }}>Wirklich abbrechen? Punkte gehen verloren</button>
+              : <button className="btn btn-ghost" onClick={() => setConfirm('reset')}>Spiel abbrechen</button>)}
+          </div>
+          {msg && <p role="alert" className="err" style={{ margin: 0 }}>{msg}</p>}
+        </div>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <h3 style={{ fontSize: 20 }}>Links</h3>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <a className="btn btn-ghost" href="/beamer" target="_blank" rel="noopener">Beamer-Ansicht öffnen</a>
+            <span className="muted">Mitspielen: <b style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>{joinUrl}</b> · PIN <b style={{ color: 'var(--ink)' }}>{host.pin}</b></span>
+          </div>
+        </div>
+      </main>
+      <aside className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <h3 style={{ fontSize: 20 }}>Mitspieler:innen</h3>
+          <span className="muted">{online} online</span>
+        </div>
+        <div className="players">
+          {!host.players.length && <span className="muted">Noch niemand beigetreten.</span>}
+          {host.players.map((p) => (
+            <div key={p.token} className="prow">
+              <span className="dot" style={{ background: p.online ? 'var(--d)' : 'var(--dim)' }} title={p.online ? 'online' : 'offline'} />
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+              {state.phase === 'question' && p.answered && <span style={{ color: 'var(--d)', fontSize: 13, fontWeight: 700 }}>geantwortet</span>}
+              <span style={{ fontVariantNumeric: 'tabular-nums', width: 64, textAlign: 'right' }}>{fmt(p.score)}</span>
+              {confirm === p.token
+                ? <button className="btn btn-danger" style={{ minHeight: 36, padding: '0 12px', fontSize: 13 }} onClick={() => { setConfirm(null); act('host:kick', { token: p.token }); }}>Entfernen</button>
+                : <button aria-label={`${p.name} entfernen`} style={{ width: 36, height: 36, borderRadius: 8, color: 'var(--mute)' }} onClick={() => setConfirm(p.token)}><Icon d="M6 6l12 12M18 6L6 18" /></button>}
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+const blankQ = () => ({ text: '', answers: ['', '', '', ''], correct: 0 });
+
+function Editor({ auth }) {
+  const { state } = useStore();
+  const [draft, setDraft] = useState(auth.quiz);
+  const [sel, setSel] = useState({ t: 0, q: 0 });
+  const [dirty, setDirty] = useState(false);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { if (!dirty) setDraft(auth.quiz); }, [auth.quiz]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!draft) return null;
+
+  const edit = (fn) => { const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
+  const topic = draft.topics[sel.t];
+  const q = topic && topic.questions[sel.q];
+  const total = draft.topics.reduce((s, t) => s + t.questions.length, 0);
+  const locked = state && !['lobby', 'final'].includes(state.phase);
+  const save = async () => {
+    const r = await call('host:save', { quiz: draft });
+    if (r.ok) { setDirty(false); setMsg('Gespeichert.'); } else setMsg(r.error || 'Speichern hat nicht geklappt.');
+  };
+  const num = (k) => (e) => edit((d) => { d.settings[k] = Number(e.target.value); });
+
+  return (
+    <div className="editor">
+      <aside className="card">
+        {draft.topics.map((t, ti) => (
+          <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <span style={{ fontWeight: 800 }}>{t.name || 'Ohne Thema'}</span>
+              <span className="muted" style={{ fontSize: 13 }}>{t.questions.length} {t.questions.length === 1 ? 'Frage' : 'Fragen'}</span>
+            </div>
+            {t.questions.map((x, qi) => (
+              <button key={qi} className="qbtn" aria-current={sel.t === ti && sel.q === qi} onClick={() => setSel({ t: ti, q: qi })}>{qi + 1}. {x.text || 'Ohne Text'}</button>
+            ))}
+            <button className="qbtn" style={{ background: 'transparent', border: '1px dashed #3a4252', color: 'var(--mute)', fontWeight: 600 }}
+              onClick={() => { edit((d) => d.topics[ti].questions.push(blankQ())); setSel({ t: ti, q: t.questions.length }); }}>+ Frage</button>
+          </div>
+        ))}
+        <button className="btn btn-ghost" onClick={() => { edit((d) => d.topics.push({ name: 'Neues Thema', questions: [blankQ()] })); setSel({ t: draft.topics.length, q: 0 }); }}>+ Neues Thema</button>
+      </aside>
+
+      <main className="card">
+        {topic ? <>
+          <div className="field">
+            <label htmlFor="topic">Thema dieser Runde</label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <input id="topic" className="input" style={{ flex: 1, fontWeight: 700 }} value={topic.name} onChange={(e) => edit((d) => { d.topics[sel.t].name = e.target.value; })} />
+              <button className="btn btn-danger" onClick={() => { edit((d) => d.topics.splice(sel.t, 1)); setSel({ t: Math.max(0, sel.t - 1), q: 0 }); }}>Thema löschen</button>
+            </div>
+          </div>
+          {q ? <>
+            <div className="field">
+              <label htmlFor="qtext">Frage</label>
+              <textarea id="qtext" className="input" rows={2} maxLength={200} style={{ fontSize: 20, fontWeight: 700 }} value={q.text}
+                onChange={(e) => edit((d) => { d.topics[sel.t].questions[sel.q].text = e.target.value; })} />
+            </div>
+            <div className="field">
+              <span className="label">Antworten · der Haken markiert die richtige</span>
+              <div className="grid2">
+                {q.answers.map((a, k) => (
+                  <div key={k} className="ansrow">
+                    <span className="tile" style={{ background: COLORS[k] }}>{LETTERS[k]}</span>
+                    <input aria-label={`Antwort ${LETTERS[k]}`} maxLength={80} value={a} style={{ flex: 1, height: 44, border: 0, background: 'transparent', fontSize: 16, fontWeight: 600 }}
+                      onChange={(e) => edit((d) => { d.topics[sel.t].questions[sel.q].answers[k] = e.target.value; })} />
+                    <button className="check" aria-pressed={q.correct === k} aria-label={`Antwort ${LETTERS[k]} als richtig markieren`}
+                      onClick={() => edit((d) => { d.topics[sel.t].questions[sel.q].correct = k; })}><Icon d="M4 12.5l5 5L20 6" /></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button className="btn btn-ghost" disabled={sel.q === 0} onClick={() => { edit((d) => { const a = d.topics[sel.t].questions; [a[sel.q - 1], a[sel.q]] = [a[sel.q], a[sel.q - 1]]; }); setSel({ ...sel, q: sel.q - 1 }); }}>Nach oben</button>
+              <button className="btn btn-ghost" disabled={sel.q >= topic.questions.length - 1} onClick={() => { edit((d) => { const a = d.topics[sel.t].questions; [a[sel.q + 1], a[sel.q]] = [a[sel.q], a[sel.q + 1]]; }); setSel({ ...sel, q: sel.q + 1 }); }}>Nach unten</button>
+              <button className="btn btn-danger" onClick={() => { edit((d) => d.topics[sel.t].questions.splice(sel.q, 1)); setSel({ ...sel, q: Math.max(0, sel.q - 1) }); }}>Frage löschen</button>
+            </div>
+          </> : <p className="muted">Dieses Thema hat noch keine Fragen.</p>}
+        </> : <p className="muted">Lege links ein Thema an.</p>}
+
+        <div className="field">
+          <span className="label">Ablauf für alle Fragen</span>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className="muted">Countdown 3 s</span>
+            {[['answerSec', 'Antwortzeit max.'], ['revealSec', 'Auflösung'], ['boardSec', 'Rangliste']].map(([k, l]) => (
+              <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{l}
+                <input type="number" min="3" max="120" className="input" style={{ width: 76, textAlign: 'center' }} value={draft.settings[k]} onChange={num(k)} /> s</label>
+            ))}
+          </div>
+          <span className="muted" style={{ fontSize: 14 }}>Haben alle geantwortet, kommt die Auflösung sofort. Fragen ohne Text werden übersprungen.</span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+          <span className={msg && msg !== 'Gespeichert.' ? 'err' : 'muted'} role="status">
+            {msg || (locked ? 'Während des Spiels kann nicht gespeichert werden.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.topics.length} Themen · ${total} Fragen`)}
+          </span>
+          <button className="btn btn-primary" disabled={!dirty || locked} onClick={save}>Speichern</button>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default function Host() {
+  const auth = useHostAuth();
+  const { connected } = useStore();
+  const [tab, setTab] = useState('live');
+  if (!auth.authed) return <Login title="Moderation" auth={auth} />;
+  return (
+    <div className="host">
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
+          <h1 style={{ fontSize: 32 }}>Pub-Quiz</h1>
+          <div className="tabs" role="tablist">
+            <button className="tab" role="tab" aria-selected={tab === 'live'} onClick={() => setTab('live')}>Live</button>
+            <button className="tab" role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>Fragen</button>
+          </div>
+        </div>
+        {!connected && <span className="err">Verbindung zum Server weg, verbinde neu …</span>}
+      </header>
+      {tab === 'live' ? <Live /> : <Editor auth={auth} />}
+    </div>
+  );
+}
