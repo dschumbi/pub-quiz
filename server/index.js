@@ -70,16 +70,17 @@ io.on('connection', (socket) => {
   socket.on('host:save', hostOnly(async ({ quiz }) => {
     const q = sanitizeQuiz(quiz);
     const i = lib.quizzes.findIndex((x) => x.id === q.id);
-    if (q.id === lib.active && running()) return 'Das laufende Quiz kann erst nach dem Spiel gespeichert werden.';
+    if (q.id === lib.active && game.phase !== 'lobby') return 'Dieses Quiz wird gerade gespielt. Bearbeiten geht erst wieder, wenn das Spiel zurück in der Lobby ist.';
     if (i < 0) return 'Dieses Quiz gibt es nicht mehr.';
     lib.quizzes[i] = q;
     if (q.id === lib.active) { game.quiz = q; game.toLobby(); }
     await commit();
     return null;
   }));
-  socket.on('host:create', hostOnly(async ({ from }) => {
+  socket.on('host:create', hostOnly(async ({ from, quiz }) => {
     if (lib.quizzes.length >= 100) return 'Mehr als 100 Quizze gehen nicht.';
-    const src = typeof from === 'string' && lib.quizzes.find((x) => x.id === from);
+    // quiz: ungespeicherter Entwurf, der als Kopie gesichert werden soll
+    const src = quiz && typeof quiz === 'object' ? sanitizeQuiz(quiz) : typeof from === 'string' && lib.quizzes.find((x) => x.id === from);
     const q = sanitizeQuiz(src
       ? { ...structuredClone(src), id: newId(), name: `${src.name} (Kopie)`.slice(0, 60) }
       : { id: newId(), name: 'Neues Quiz', settings: activeQuiz().settings, topics: [{ name: 'Erste Runde', questions: [{ text: '', answers: ['', '', '', ''], correct: 0 }] }] });

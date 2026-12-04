@@ -142,17 +142,18 @@ function Editor({ auth }) {
   }, [previewJson]);
   if (!lib || !draft) return null;
 
-  const edit = (fn) => { const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
+  const edit = (fn) => { if (locked) return; const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
   const topic = draft.topics[sel.t];
   const q = topic && topic.questions[sel.q];
   const total = draft.topics.reduce((s, t) => s + t.questions.length, 0);
   const running = state && !['lobby', 'final'].includes(state.phase);
   const isActive = draft.id === lib.active;
-  const locked = running && isActive;
+  // Das gespielte Quiz ist vom Start bis zurück in die Lobby schreibgeschützt
+  const locked = isActive && state && state.phase !== 'lobby';
   const open = (id) => { setEditId(id); setSel({ t: 0, q: 0 }); setDirty(false); setMsg(''); setConfirmDel(false); };
-  const create = async (from) => {
-    const r = await call('host:create', { from });
-    if (r.ok) { open(r.id); setMsg(from ? 'Kopie angelegt.' : 'Neues Quiz angelegt.'); } else setMsg(r.error || 'Hat nicht geklappt.');
+  const create = async (from, quiz) => {
+    const r = await call('host:create', { from, quiz });
+    if (r.ok) { open(r.id); setMsg(from || quiz ? 'Kopie angelegt.' : 'Neues Quiz angelegt.'); } else setMsg(r.error || 'Hat nicht geklappt.');
   };
   const remove = async () => {
     const r = await call('host:delete', { id: draft.id });
@@ -182,7 +183,7 @@ function Editor({ auth }) {
           </div>
           <div className="field" style={{ flex: '2 1 240px' }}>
             <label htmlFor="quizname">Name</label>
-            <input id="quizname" className="input" maxLength={60} style={{ fontWeight: 700 }} value={draft.name} onChange={(e) => edit((d) => { d.name = e.target.value; })} />
+            <input id="quizname" className="input" disabled={locked} maxLength={60} style={{ fontWeight: 700 }} value={draft.name} onChange={(e) => edit((d) => { d.name = e.target.value; })} />
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-ghost" disabled={dirty} onClick={() => create()}>+ Neues Quiz</button>
@@ -198,13 +199,17 @@ function Editor({ auth }) {
             <span className="muted">Countdown 3 s</span>
             {[['answerSec', 'Antwortzeit max.'], ['revealSec', 'Auflösung'], ['boardSec', 'Rangliste']].map(([k, l]) => (
               <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>{l}
-                <input type="number" min="3" max="120" className="input" style={{ width: 72, height: 40, textAlign: 'center' }} value={draft.settings[k]} onChange={num(k)} /> s</label>
+                <input type="number" min="3" max="120" className="input" disabled={locked} style={{ width: 72, height: 40, textAlign: 'center' }} value={draft.settings[k]} onChange={num(k)} /> s</label>
             ))}
           </div>
           {isActive
             ? <span className="badge">Wird gespielt</span>
             : <button className="btn btn-primary" disabled={dirty || running} title={running ? 'Erst nach dem Spiel' : dirty ? 'Erst speichern' : undefined} onClick={activate}>Dieses Quiz spielen</button>}
         </div>
+        {locked && <div className="lockbar" role="status">
+          <span><b>Wird gerade gespielt, Bearbeitung gesperrt.</b> Ansehen und Vorschau gehen weiter. Bearbeiten geht wieder, sobald das Spiel zurück in der Lobby ist.</span>
+          <button className="btn btn-ghost" onClick={() => create(dirty ? null : draft.id, dirty ? draft : null)}>{dirty ? 'Änderungen als Kopie sichern' : 'Kopie zum Bearbeiten anlegen'}</button>
+        </div>}
         <span className="muted" style={{ fontSize: 14 }}>Haben alle geantwortet, kommt die Auflösung sofort. Fragen ohne Text werden übersprungen.{dirty ? ' Zum Wechseln des Quiz erst speichern.' : ''}</span>
       </section>
 
@@ -218,14 +223,15 @@ function Editor({ auth }) {
             {t.questions.map((x, qi) => (
               <button key={qi} className="qbtn" aria-current={sel.t === ti && sel.q === qi} onClick={() => setSel({ t: ti, q: qi })}>{qi + 1}. {x.text || 'Ohne Text'}</button>
             ))}
-            <button className="qbtn" style={{ background: 'transparent', border: '1px dashed #3a4252', color: 'var(--mute)', fontWeight: 600 }}
-              onClick={() => { edit((d) => d.topics[ti].questions.push(blankQ())); setSel({ t: ti, q: t.questions.length }); }}>+ Frage</button>
+            {!locked && <button className="qbtn" style={{ background: 'transparent', border: '1px dashed #3a4252', color: 'var(--mute)', fontWeight: 600 }}
+              onClick={() => { edit((d) => d.topics[ti].questions.push(blankQ())); setSel({ t: ti, q: t.questions.length }); }}>+ Frage</button>}
           </div>
         ))}
-        <button className="btn btn-ghost" onClick={() => { edit((d) => d.topics.push({ name: 'Neues Thema', questions: [blankQ()] })); setSel({ t: draft.topics.length, q: 0 }); }}>+ Neues Thema</button>
+        {!locked && <button className="btn btn-ghost" onClick={() => { edit((d) => d.topics.push({ name: 'Neues Thema', questions: [blankQ()] })); setSel({ t: draft.topics.length, q: 0 }); }}>+ Neues Thema</button>}
       </aside>
 
       <main className="card">
+        <fieldset className="plain" disabled={locked}>
         {topic ? <>
           <div className="field">
             <label htmlFor="topic">Thema dieser Runde</label>
@@ -268,6 +274,7 @@ function Editor({ auth }) {
             </div>
           </> : <p className="muted">Dieses Thema hat noch keine Fragen.</p>}
         </> : <p className="muted">Lege links ein Thema an.</p>}
+        </fieldset>
 
         {q && <section style={{ display: 'flex', flexDirection: 'column', gap: 14, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="Vorschau">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -298,7 +305,7 @@ function Editor({ auth }) {
 
         <div className="savebar">
           <span className={msg && !/^(Gespeichert|Kopie|Neues Quiz|Dieses Quiz wird)/.test(msg) ? 'err' : 'muted'} role="status">
-            {msg || (locked ? 'Dieses Quiz läuft gerade. Speichern geht erst nach dem Spiel.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.name} · ${draft.topics.length} Themen · ${total} Fragen`)}
+            {msg || (locked ? 'Schreibgeschützt, solange das Spiel läuft.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.name} · ${draft.topics.length} Themen · ${total} Fragen`)}
           </span>
           <button className="btn btn-primary" disabled={!dirty || locked} onClick={save}>Speichern</button>
         </div>
