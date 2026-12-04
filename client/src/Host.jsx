@@ -103,6 +103,7 @@ function Editor({ auth }) {
   const [msg, setMsg] = useState('');
   const [replay, setReplay] = useState(0);
   useEffect(() => { if (!dirty) setDraft(auth.quiz); }, [auth.quiz]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const b = document.querySelector('.editor .qbtn[aria-current=true]'); if (b) b.scrollIntoView({ block: 'nearest' }); }, [sel.t, sel.q]);
   if (!draft) return null;
 
   const edit = (fn) => { const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
@@ -169,10 +170,43 @@ function Editor({ auth }) {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button className="btn btn-ghost" disabled={sel.q === 0} onClick={() => { edit((d) => { const a = d.topics[sel.t].questions; [a[sel.q - 1], a[sel.q]] = [a[sel.q], a[sel.q - 1]]; }); setSel({ ...sel, q: sel.q - 1 }); }}>Nach oben</button>
               <button className="btn btn-ghost" disabled={sel.q >= topic.questions.length - 1} onClick={() => { edit((d) => { const a = d.topics[sel.t].questions; [a[sel.q + 1], a[sel.q]] = [a[sel.q], a[sel.q + 1]]; }); setSel({ ...sel, q: sel.q + 1 }); }}>Nach unten</button>
+              {draft.topics.length > 1 && (
+                <select className="input" aria-label="Frage in ein anderes Thema verschieben" value="" style={{ height: 44, borderRadius: 999, width: 'auto', maxWidth: 260, fontWeight: 700 }}
+                  onChange={(e) => { const to = Number(e.target.value); if (Number.isNaN(to)) return; edit((d) => { const [m] = d.topics[sel.t].questions.splice(sel.q, 1); d.topics[to].questions.push(m); }); setSel({ t: to, q: draft.topics[to].questions.length }); }}>
+                  <option value="" disabled>Verschieben nach …</option>
+                  {draft.topics.map((t, ti) => ti !== sel.t && <option key={ti} value={ti}>{t.name || 'Ohne Thema'}</option>)}
+                </select>
+              )}
               <button className="btn btn-danger" onClick={() => { edit((d) => d.topics[sel.t].questions.splice(sel.q, 1)); setSel({ ...sel, q: Math.max(0, sel.q - 1) }); }}>Frage löschen</button>
             </div>
           </> : <p className="muted">Dieses Thema hat noch keine Fragen.</p>}
         </> : <p className="muted">Lege links ein Thema an.</p>}
+
+        {q && <section style={{ display: 'flex', flexDirection: 'column', gap: 14, borderTop: '1px solid var(--line)', paddingTop: 16 }} aria-label="Vorschau">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <h3 style={{ fontSize: 20 }}>Vorschau</h3>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className="muted" style={{ fontSize: 14 }}>Richtig ist {LETTERS[q.correct]}{q.answers[q.correct] ? `: ${q.answers[q.correct]}` : ''}</span>
+              <button className="btn btn-ghost" onClick={() => setReplay((n) => n + 1)}>Animation abspielen</button>
+            </div>
+          </div>
+          <div key={`${sel.t}-${sel.q}-${replay}`} style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div style={{ flex: '999 1 480px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="label">Beamer</span>
+              <MiniStage><QuestionView q={pq} secs={draft.settings.answerSec} ratio={1} answered="0 von 42 haben geantwortet" /></MiniStage>
+            </div>
+            <div style={{ flex: '1 0 260px', maxWidth: 300, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="label">Handy</span>
+              <div style={{ height: 560, borderRadius: 32, border: '8px solid #05070a', overflow: 'hidden' }}>
+                <div className="phone" style={{ height: '100%' }}>
+                  <div className="phone-top" style={{ paddingTop: 12 }}><span>Pub-Quiz</span><span>Sam · 0</span></div>
+                  <div className="phone-body" style={{ padding: 14 }}><PhoneAnswers q={pq} note={`Frage ${pq.qi + 1} von ${pq.n} · noch ${draft.settings.answerSec} s`} /></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          {long && <p className="err" style={{ margin: 0 }}>Achtung: Lange Texte können auf dem Beamer umbrechen oder zu eng werden. Prüfe die Vorschau.</p>}
+        </section>}
 
         <div className="field">
           <span className="label">Ablauf für alle Fragen</span>
@@ -185,7 +219,7 @@ function Editor({ auth }) {
           </div>
           <span className="muted" style={{ fontSize: 14 }}>Haben alle geantwortet, kommt die Auflösung sofort. Fragen ohne Text werden übersprungen.</span>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+        <div className="savebar">
           <span className={msg && msg !== 'Gespeichert.' ? 'err' : 'muted'} role="status">
             {msg || (locked ? 'Während des Spiels kann nicht gespeichert werden.' : dirty ? 'Ungespeicherte Änderungen' : `${draft.topics.length} Themen · ${total} Fragen`)}
           </span>
@@ -193,31 +227,6 @@ function Editor({ auth }) {
         </div>
       </main>
 
-      {q && <section className="card" style={{ flex: '1 1 100%', display: 'flex', flexDirection: 'column', gap: 14 }} aria-label="Vorschau">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <h3 style={{ fontSize: 20 }}>Vorschau</h3>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="muted" style={{ fontSize: 14 }}>Richtig ist {LETTERS[q.correct]}{q.answers[q.correct] ? `: ${q.answers[q.correct]}` : ''}</span>
-            <button className="btn btn-ghost" onClick={() => setReplay((n) => n + 1)}>Animation abspielen</button>
-          </div>
-        </div>
-        <div key={`${sel.t}-${sel.q}-${replay}`} style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div style={{ flex: '999 1 480px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="label">Beamer</span>
-            <MiniStage><QuestionView q={pq} secs={draft.settings.answerSec} ratio={1} answered="0 von 42 haben geantwortet" /></MiniStage>
-          </div>
-          <div style={{ flex: '1 0 260px', maxWidth: 300, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="label">Handy</span>
-            <div style={{ height: 560, borderRadius: 32, border: '8px solid #05070a', overflow: 'hidden' }}>
-              <div className="phone" style={{ height: '100%' }}>
-                <div className="phone-top" style={{ paddingTop: 12 }}><span>Pub-Quiz</span><span>Sam · 0</span></div>
-                <div className="phone-body" style={{ padding: 14 }}><PhoneAnswers q={pq} note={`Frage ${pq.qi + 1} von ${pq.n} · noch ${draft.settings.answerSec} s`} /></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        {long && <p className="err" style={{ margin: 0 }}>Achtung: Lange Texte können auf dem Beamer umbrechen oder zu eng werden. Prüfe die Vorschau.</p>}
-      </section>}
     </div>
   );
 }
