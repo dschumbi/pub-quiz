@@ -44,13 +44,14 @@ export function useHostAuth() {
   const [authed, setAuthed] = useState(false);
   const [quiz, setQuiz] = useState(null);
   const [error, setError] = useState('');
+  const [previewKey, setPreviewKey] = useState('');
   useEffect(() => {
     const auth = async () => {
       let pw = null;
       try { pw = sessionStorage.getItem(PW); } catch { /* privat */ }
       if (!pw) return;
       const res = await call('host:auth', { password: pw });
-      if (res.ok) { setAuthed(true); setQuiz(res.quiz); } else { setAuthed(false); setError(res.error || ''); }
+      if (res.ok) { setAuthed(true); setQuiz(res.quiz); setPreviewKey(res.previewKey || ''); } else { setAuthed(false); setError(res.error || ''); }
     };
     const onQuiz = (q) => setQuiz(q);
     socket.on('connect', auth);
@@ -63,7 +64,7 @@ export function useHostAuth() {
     const res = await call('host:auth', { password });
     if (!res.ok) { setError(res.error || 'Anmeldung fehlgeschlagen.'); return; }
     try { sessionStorage.setItem(PW, password); } catch { /* privat */ }
-    setAuthed(true); setQuiz(res.quiz);
+    setAuthed(true); setQuiz(res.quiz); setPreviewKey(res.previewKey || '');
   };
-  return { authed, quiz, setQuiz, error, login };
+  return { authed, quiz, setQuiz, error, login, previewKey };
 }

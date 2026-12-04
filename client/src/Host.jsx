@@ -1,5 +1,6 @@
+import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
-import { useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
+import { socket, useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
 import { QuestionView, PhoneAnswers, MiniStage } from './Views.jsx';
 
 export function Login({ title, auth }) {
@@ -95,6 +96,22 @@ function Live() {
 
 const blankQ = () => ({ text: '', answers: ['', '', '', ''], correct: 0 });
 
+function PhoneQr({ url }) {
+  const [svg, setSvg] = useState('');
+  useEffect(() => { QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#12151b', light: '#f4f1ea' } }).then(setSvg).catch(() => setSvg('')); }, [url]);
+  if (!svg) return null;
+  return (
+    <div style={{ display: 'flex', gap: 16, alignItems: 'center', padding: 12, borderRadius: 12, background: 'var(--bg)', border: '1px solid var(--line)' }}>
+      <div style={{ width: 112, height: 112, flex: 'none', borderRadius: 8, overflow: 'hidden' }} dangerouslySetInnerHTML={{ __html: svg }} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ fontWeight: 800 }}>Auf dem echten Handy ansehen</span>
+        <span className="muted" style={{ fontSize: 14 }}>Scannen und offen lassen: das Handy zeigt immer die hier gewählte Frage, auch beim Tippen. Es zählt nicht als Mitspieler:in.</span>
+        <a href={url} target="_blank" rel="noreferrer" style={{ fontSize: 14, color: 'var(--c)' }}>Im Browser öffnen</a>
+      </div>
+    </div>
+  );
+}
+
 function Editor({ auth }) {
   const { state } = useStore();
   const [draft, setDraft] = useState(auth.quiz);
@@ -104,6 +121,14 @@ function Editor({ auth }) {
   const [replay, setReplay] = useState(0);
   useEffect(() => { if (!dirty) setDraft(auth.quiz); }, [auth.quiz]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const b = document.querySelector('.editor .qbtn[aria-current=true]'); if (b) b.scrollIntoView({ block: 'nearest' }); }, [sel.t, sel.q]);
+  const sendPreview = draft && draft.topics[sel.t] && draft.topics[sel.t].questions[sel.q];
+  const previewJson = sendPreview ? JSON.stringify({ topic: draft.topics[sel.t].name || 'Ohne Thema', qi: sel.q, n: draft.topics[sel.t].questions.length,
+    text: sendPreview.text || 'Ohne Text', answers: sendPreview.answers.map((x) => x || '…'), secs: draft.settings.answerSec }) : '';
+  useEffect(() => {
+    if (!previewJson) return;
+    const t = setTimeout(() => socket.emit('host:preview', { q: JSON.parse(previewJson) }), 250);
+    return () => clearTimeout(t);
+  }, [previewJson]);
   if (!draft) return null;
 
   const edit = (fn) => { const d = structuredClone(draft); fn(d); setDraft(d); setDirty(true); setMsg(''); };
@@ -190,6 +215,7 @@ function Editor({ auth }) {
               <button className="btn btn-ghost" onClick={() => setReplay((n) => n + 1)}>Animation abspielen</button>
             </div>
           </div>
+          {auth.previewKey && <PhoneQr url={`${location.origin}/vorschau?k=${auth.previewKey}`} />}
           <div key={`${sel.t}-${sel.q}-${replay}`} style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div style={{ flex: '999 1 480px', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span className="label">Beamer</span>

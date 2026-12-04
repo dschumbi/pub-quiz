@@ -30,6 +30,10 @@ const safeEqual = (a, b) => {
   const y = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(x, y);
 };
+// Handy-Vorschau für die Moderation: geheimer Schlüssel pro Serverstart
+const PREVIEW_KEY = crypto.randomBytes(12).toString('base64url');
+let preview = null;
+const str = (v, n) => String(v ?? '').slice(0, n);
 const reply = (ack, v) => { if (typeof ack === 'function') ack(v); };
 
 io.on('connection', (socket) => {
@@ -50,7 +54,7 @@ io.on('connection', (socket) => {
     socket.data.host = true;
     socket.join('host');
     socket.emit('host', game.hostState());
-    reply(ack, { ok: true, quiz: game.quiz });
+    reply(ack, { ok: true, quiz: game.quiz, previewKey: PREVIEW_KEY });
   });
 
   const hostOnly = (fn) => (data, ack) => {
@@ -66,6 +70,18 @@ io.on('connection', (socket) => {
     io.to('host').emit('quiz', game.quiz);
     return null;
   }));
+  socket.on('host:preview', hostOnly(({ q }) => {
+    if (!q || !Array.isArray(q.answers)) return 'Keine Frage.';
+    preview = { topic: str(q.topic, 60), qi: Number(q.qi) || 0, n: Number(q.n) || 1, text: str(q.text, 200),
+      answers: [0, 1, 2, 3].map((k) => str(q.answers[k], 80)), secs: Number(q.secs) || 20 };
+    io.to('preview').emit('preview', preview);
+    return null;
+  }));
+  socket.on('preview:watch', (data, ack) => {
+    if (!safeEqual((data && data.k) || '', PREVIEW_KEY)) return reply(ack, { ok: false });
+    socket.join('preview');
+    reply(ack, { ok: true, preview });
+  });
   socket.on('host:advance', hostOnly(() => game.advance()));
   socket.on('host:pause', hostOnly(() => { game.paused ? game.resume() : game.pause(); }));
   socket.on('host:reset', hostOnly(() => { game.toLobby(); }));
