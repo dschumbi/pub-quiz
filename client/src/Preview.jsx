@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { socket, call, LETTERS } from './net.js';
 import { PhoneAnswers } from './Views.jsx';
+import { useWakeLock } from './wakelock.js';
 
 export default function Preview() {
   const [k] = useState(() => new URLSearchParams(location.search).get('k') || '');
@@ -9,6 +10,7 @@ export default function Preview() {
   const [status, setStatus] = useState('wait'); // wait | ok | bad
   const [pick, setPick] = useState(null);
   const [run, setRun] = useState(0);
+  useWakeLock(status === 'ok');
 
   useEffect(() => {
     const watch = async () => {

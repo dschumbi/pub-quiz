@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { socket, useStore, useRemaining, call, fmt, LETTERS, COLORS } from './net.js';
 import { quip } from './quips.js';
 import { PhoneAnswers } from './Views.jsx';
+import { useWakeLock } from './wakelock.js';
 
 const TOKEN = 'quiz.token';
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -18,6 +19,7 @@ export default function Player() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState({}); // Frage -> Wahl, bis der Server bestätigt
+  useWakeLock(joined && !kicked); // Bildschirm bleibt an, solange man im Spiel ist
 
   // Nach jedem (Wieder-)Verbinden mit dem gespeicherten Token zurück ins Spiel
   useEffect(() => {

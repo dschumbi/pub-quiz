@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { useStore, useRemaining, useHostAuth, fmt, LETTERS, COLORS } from './net.js';
 import { Login } from './Host.jsx';
 import { QuestionView } from './Views.jsx';
+import { useWakeLock } from './wakelock.js';
 import { SFX } from './sfx.js';
 import { quip, revealQuip } from './quips.js';
 
@@ -23,6 +24,7 @@ const Check = ({ size = 34 }) => (
 export default function Beamer() {
   const { state, host: hs } = useStore();
   const auth = useHostAuth();
+  useWakeLock(auth.authed); // kein Bildschirmschoner während des Quiz
   const pin = hs ? hs.pin : '';
   const rem = useRemaining(state);
   const scale = useScale();
