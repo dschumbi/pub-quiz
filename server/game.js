@@ -14,6 +14,7 @@ export class Game {
     this.players = new Map(); // token -> Spieler:in
     this.pin = process.env.GAME_PIN && /^\d{4,8}$/.test(process.env.GAME_PIN) ? process.env.GAME_PIN : newPin();
     this.timer = null;
+    this.run = 0; // zählt Spieldurchläufe, damit Handys alte Antworten nicht weiterverwenden
     this.toLobby();
   }
 
@@ -64,6 +65,7 @@ export class Game {
     this.questions = this.flat();
     if (!this.questions.length) return 'Es gibt noch keine Fragen.';
     for (const p of this.players.values()) { p.score = 0; p.answers = {}; p.rankBefore = 0; }
+    this.run++;
     this.toCount(0);
     return null;
   }
@@ -150,6 +152,7 @@ export class Game {
     const row = (p, i) => ({ rank: i + 1, name: p.name, score: p.score, delta: p.rankBefore ? p.rankBefore - (i + 1) : 0 });
     return {
       phase: this.phase,
+      run: this.run,
       paused: this.paused,
       remaining: this.paused ? this.pausedLeft : Math.max(0, this.endsAt - Date.now()),
       duration: this.duration,

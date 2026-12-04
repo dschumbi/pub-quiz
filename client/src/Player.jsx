@@ -18,7 +18,7 @@ export default function Player() {
   const [name, setName] = useState(() => read('quiz.name') || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [picked, setPicked] = useState({}); // Frage -> Wahl, bis der Server bestätigt
+  const [picked, setPicked] = useState({}); // Durchlauf:Frage -> Wahl, bis der Server bestätigt
   useWakeLock(joined && !kicked); // Bildschirm bleibt an, solange man im Spiel ist
 
   // Nach jedem (Wieder-)Verbinden mit dem gespeicherten Token zurück ins Spiel
@@ -55,12 +55,13 @@ export default function Player() {
   const answer = async (choice) => {
     if (!q) return;
     buzz(30);
-    setPicked((p) => ({ ...p, [q.i]: choice }));
+    const k = `${state.run}:${q.i}`;
+    setPicked((p) => ({ ...p, [k]: choice }));
     const res = await call('player:answer', { i: q.i, choice });
-    if (!res.ok) setPicked((p) => ({ ...p, [q.i]: undefined }));
+    if (!res.ok) setPicked((p) => ({ ...p, [k]: undefined }));
   };
 
-  const myPick = me && me.pick !== null ? me.pick : q ? picked[q.i] : undefined;
+  const myPick = me && me.pick !== null ? me.pick : q ? picked[`${state.run}:${q.i}`] : undefined;
   const digit = phase === 'count' ? Math.max(0, Math.ceil(rem / 1000) - 1) : 0;
   const n = q ? q.i : 0;
 
