@@ -294,7 +294,7 @@ function Editor({ auth }) {
               <span className="label">Handy</span>
               <div style={{ height: 560, borderRadius: 32, border: '8px solid #05070a', overflow: 'hidden' }}>
                 <div className="phone" style={{ height: '100%' }}>
-                  <div className="phone-top" style={{ paddingTop: 12 }}><span>Pub-Quiz</span><span>Sam · 0</span></div>
+                  <div className="phone-top" style={{ paddingTop: 12 }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{draft.name}</span><span>Sam · 0</span></div>
                   <div className="phone-body" style={{ padding: 14 }}><PhoneAnswers q={pq} note={`Frage ${pq.qi + 1} von ${pq.n} · noch ${draft.settings.answerSec} s`} /></div>
                 </div>
               </div>

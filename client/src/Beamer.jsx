@@ -87,9 +87,9 @@ export default function Beamer() {
               <div className="pop" style={{ width: 236, borderRadius: 20, background: 'var(--paper)', padding: 14, animationDelay: '.1s' }}
                 aria-label="QR-Code zum Mitmachen" role="img" dangerouslySetInnerHTML={{ __html: qr }} />
             </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-              <h1 style={{ fontSize: 44 }}>Firmenfeier-Quiz</h1>
-              <span style={{ fontSize: 22 }} className="muted">{state.topicCount} Runden · {state.total} Fragen · <b style={{ color: 'var(--ink)' }}>{state.playerCount} dabei</b></span>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 32 }}>
+              <h1 style={{ fontSize: 44, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{state.title || 'Pub-Quiz'}</h1>
+              <span style={{ fontSize: 22, whiteSpace: 'nowrap' }} className="muted">{state.topicCount} Runden · {state.total} Fragen · <b style={{ color: 'var(--ink)' }}>{state.playerCount} dabei</b></span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignContent: 'flex-start', flex: 1, overflow: 'hidden' }}>
               {state.names.map((n) => <span key={n} className="chip pop">{n}</span>)}

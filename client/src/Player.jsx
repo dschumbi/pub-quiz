@@ -81,7 +81,7 @@ export default function Player() {
   } else if (!state || !me) {
     body = <div className="center"><p>Verbinde …</p></div>;
   } else if (phase === 'lobby') {
-    body = <div className="center pop"><h2 style={{ fontSize: 34 }}>Du bist drin!</h2><p style={{ color: 'var(--paper-mute)', fontSize: 18 }}>Schau auf den Beamer, gleich geht es los.</p></div>;
+    body = <div className="center pop">{state.title && <span style={{ fontWeight: 700, color: 'var(--paper-mute)' }}>{state.title}</span>}<h2 style={{ fontSize: 34 }}>Du bist drin!</h2><p style={{ color: 'var(--paper-mute)', fontSize: 18 }}>Schau auf den Beamer, gleich geht es los.</p></div>;
   } else if (phase === 'count' && q) {
     body = (
       <div className="center" style={{ background: 'var(--bg)', color: 'var(--paper)', borderRadius: 24, padding: 20 }}>
@@ -122,7 +122,7 @@ export default function Player() {
   return (
     <div className="phone">
       <div className="phone-top">
-        <span>Pub-Quiz</span>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(state && state.title) || 'Pub-Quiz'}</span>
         <span>{!connected ? 'Verbindung weg …' : me && joined ? `${me.name} · ${fmt(me.score)}` : ''}</span>
       </div>
       <div className="phone-body">{body}</div>
