@@ -41,6 +41,8 @@ if (SPAWN) {
     env: { ...process.env, PORT: '3100', DATA_DIR: dataDir, HOST_PASSWORD: PASSWORD, NODE_ENV: 'development' },
     stdio: ['ignore', 'pipe', 'inherit']
   });
+  process.on('exit', () => server.kill()); // auch bei Abbruch keinen Server zurücklassen
+  process.on('unhandledRejection', (e) => { console.error(e.message || e); process.exit(1); });
   await new Promise((res, rej) => {
     server.stdout.on('data', (d) => { if (String(d).includes('läuft')) res(); });
     server.on('exit', (c) => rej(new Error(`Server beendet (${c})`)));
@@ -163,7 +165,7 @@ const finals = bots.filter((b) => b.state?.phase === 'final').length;
 if (finals !== N) failures.push(`${N - finals} Handys haben die Siegerehrung nicht bekommen`);
 const noScore = bots.filter((b) => !b.me || typeof b.me.score !== 'number').length;
 if (noScore) failures.push(`${noScore} Handys ohne eigenen Punktestand`);
-const lost = bots.filter((b) => b.me && b.me.of !== N).length;
+const lost = bots.filter((b) => b.state && b.state.playerCount !== N).length;
 if (lost) failures.push(`${lost} Handys sehen eine falsche Spielerzahl`);
 const expectedAnswers = N * total - Math.round(N * DROP);
 if (answerLat.length < expectedAnswers * 0.95) failures.push(`nur ${answerLat.length} von ~${expectedAnswers} Antworten abgeschickt`);

@@ -4,7 +4,12 @@ import crypto from 'node:crypto';
 
 const COUNT_MS = 4000; // Countdown 3, 2, 1, 0: je eine Sekunde
 const LIVE = ['count', 'question', 'reveal', 'board'];
+// Anmeldungen, Antworten und Abbrüche werden gebündelt und höchstens so oft verschickt.
+// Phasenwechsel gehen sofort raus. Ohne Bündelung wächst die Last mit dem Quadrat der Spielerzahl.
+const FLUSH_MS = 250;
+const RECENT_NAMES = 60; // so viele zuletzt beigetretene Namen zeigt der Beamer in der Lobby
 
+const byName = new Intl.Collator('de').compare; // schneller als localeCompare bei jedem Vergleich
 const newPin = () => String(crypto.randomInt(100000, 1000000));
 
 export class Game {
@@ -14,6 +19,8 @@ export class Game {
     this.players = new Map(); // token -> Spieler:in
     this.pin = process.env.GAME_PIN && /^\d{4,8}$/.test(process.env.GAME_PIN) ? process.env.GAME_PIN : newPin();
     this.timer = null;
+    this.flushTimer = null;
+    this.lastRanks = new Map();
     this.run = 0; // zählt Spieldurchläufe, damit Handys alte Antworten nicht weiterverwenden
     this.toLobby();
   }
@@ -101,28 +108,29 @@ export class Game {
   // ---- Spieler:innen ------------------------------------------------------------
   join(socketId, { pin, name, token }) {
     const known = token && this.players.get(token);
-    if (known) { known.sockets.add(socketId); this.emit(); return { ok: true, token: known.token, name: known.name }; }
+    if (known) { known.sockets.add(socketId); this.sendMe(known, socketId); this.touch(); return { ok: true, token: known.token, name: known.name }; }
     if (String(pin || '').replace(/\D/g, '') !== this.pin) return { ok: false, error: 'Die PIN stimmt nicht.' };
     let base = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 20);
     if (!base) return { ok: false, error: 'Bitte gib einen Namen ein.' };
-    if (this.players.size >= 300) return { ok: false, error: 'Das Quiz ist voll.' };
+    if (this.players.size >= 1000) return { ok: false, error: 'Das Quiz ist voll.' };
     const taken = new Set([...this.players.values()].map((p) => p.name.toLowerCase()));
     let nick = base, k = 2;
     while (taken.has(nick.toLowerCase())) nick = `${base} ${k++}`;
-    const p = { token: crypto.randomUUID(), name: nick, score: 0, answers: {}, rankBefore: 0, sockets: new Set([socketId]) };
+    const p = { token: crypto.randomUUID(), name: nick, score: 0, answers: {}, rankBefore: 0, sockets: new Set([socketId]), sent: '' };
     this.players.set(p.token, p);
-    this.emit();
+    this.sendMe(p, socketId);
+    this.touch();
     return { ok: true, token: p.token, name: p.name };
   }
   disconnect(socketId) {
-    for (const p of this.players.values()) if (p.sockets.delete(socketId)) { this.emit(); return; }
+    for (const p of this.players.values()) if (p.sockets.delete(socketId)) { this.touch(); return; }
   }
   kick(token) {
     const p = this.players.get(token);
     if (!p) return;
     for (const id of p.sockets) this.io.to(id).emit('kicked');
     this.players.delete(token);
-    this.emit();
+    this.touch();
   }
   answer(token, idx, choice) {
     const p = this.players.get(token);
@@ -132,15 +140,15 @@ export class Game {
     p.answers[idx] = { choice, pts: choice === q.correct ? Math.round(500 + 500 * left) : 0 };
     const online = [...this.players.values()].filter((x) => x.sockets.size);
     if (online.length && online.every((x) => x.answers[idx])) this.toReveal();
-    else this.emit();
+    else { this.sendMe(p); this.touch(); }
     return true;
   }
 
   // ---- Zustand für die Geräte --------------------------------------------------
-  ranked() { return [...this.players.values()].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'de')); }
+  ranked() { return [...this.players.values()].sort((a, b) => b.score - a.score || byName(a.name, b.name)); }
   ranks() { return new Map(this.ranked().map((p, i) => [p.token, i + 1])); }
 
-  publicState() {
+  publicState(ranked = this.ranked()) {
     const q = this.questions[this.idx];
     const live = LIVE.includes(this.phase) && q;
     const shown = this.phase === 'reveal' || this.phase === 'board';
@@ -148,7 +156,6 @@ export class Game {
     const votes = [0, 0, 0, 0];
     let answered = 0;
     for (const p of all) { const a = p.answers[this.idx]; if (a) { answered++; votes[a.choice]++; } }
-    const ranked = this.ranked();
     const row = (p, i) => ({ rank: i + 1, name: p.name, score: p.score, delta: p.rankBefore ? p.rankBefore - (i + 1) : 0 });
     return {
       phase: this.phase,
@@ -159,7 +166,6 @@ export class Game {
       serverNow: Date.now(),
       endsAt: this.endsAt,
       playerCount: all.filter((p) => p.sockets.size).length,
-      names: this.phase === 'lobby' ? all.map((p) => p.name) : [],
       total: this.questions.length,
       topicCount: this.questions.length ? this.questions[0].topics : 0,
       q: live ? {
@@ -184,23 +190,55 @@ export class Game {
     return {
       name: p.name,
       score: p.score,
-      rank: ranks.get(p.token) || 0,
+      rank: this.phase === 'lobby' ? 0 : ranks.get(p.token) || 0, // in der Lobby gibt es noch keine Plätze
       rankBefore: p.rankBefore,
-      of: this.players.size,
       pick: a ? a.choice : null,
       result: shown && q ? { right: !!a && a.choice === q.correct, pts: a ? a.pts : 0, answered: !!a } : null
     };
   }
 
-  hostState() {
-    return { pin: this.pin, players: this.ranked().map((p) => ({ token: p.token, name: p.name, score: p.score, online: p.sockets.size > 0, answered: !!p.answers[this.idx] })) };
+  hostState(ranked = this.ranked()) {
+    const lobby = this.phase === 'lobby';
+    return {
+      pin: this.pin,
+      players: ranked.map((p) => ({ token: p.token, name: p.name, score: p.score, online: p.sockets.size > 0, answered: !!p.answers[this.idx] })),
+      // nur für den Beamer: die zuletzt Beigetretenen, in Beitrittsreihenfolge
+      recent: lobby ? [...this.players.values()].slice(-RECENT_NAMES).map((p) => p.name) : []
+    };
   }
 
-  emit() {
+  /** Eigenen Stand an ein Handy schicken: nur wenn er sich geändert hat, oder an ein neu verbundenes Gerät. */
+  sendMe(p, socketId) {
     if (!this.io) return;
-    this.io.emit('state', this.publicState());
-    const ranks = this.ranks();
-    for (const p of this.players.values()) for (const id of p.sockets) this.io.to(id).emit('me', this.meState(p, ranks));
-    this.io.to('host').emit('host', this.hostState());
+    const me = this.meState(p, this.lastRanks);
+    const json = JSON.stringify(me);
+    if (socketId) this.io.to(socketId).emit('me', me);
+    if (json === p.sent) return;
+    p.sent = json;
+    for (const id of p.sockets) if (id !== socketId) this.io.to(id).emit('me', me);
+  }
+
+  /** Änderung vormerken: wird mit allen anderen innerhalb von FLUSH_MS gemeinsam verschickt. */
+  touch() {
+    if (!this.io || this.flushTimer) return;
+    this.flushTimer = setTimeout(() => this.emit(), FLUSH_MS);
+  }
+
+  /** Sofort an alle verschicken (Phasenwechsel und gebündelte Änderungen). */
+  emit() {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    if (!this.io) return;
+    const ranked = this.ranked();
+    this.lastRanks = new Map(ranked.map((p, i) => [p.token, i + 1]));
+    this.io.emit('state', this.publicState(ranked));
+    for (const p of this.players.values()) {
+      const me = this.meState(p, this.lastRanks);
+      const json = JSON.stringify(me);
+      if (json === p.sent) continue;
+      p.sent = json;
+      for (const id of p.sockets) this.io.to(id).emit('me', me);
+    }
+    this.io.to('host').emit('host', this.hostState(ranked));
   }
 }

@@ -53,7 +53,9 @@ export default function Beamer() {
   }, [key, armed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (armed && digit !== null && !state.paused) SFX.count(digit); }, [digit, armed]); // eslint-disable-line
   useEffect(() => { if (armed && phase === 'question' && secs > 0 && secs <= 5 && !state.paused) SFX.tick(); }, [phase === 'question' ? secs : -1, armed]); // eslint-disable-line
-  const nNames = state ? state.names.length : 0;
+  const names = (hs && hs.recent) || [];
+  const nNames = hs ? hs.players.length : 0;
+  const more = nNames - names.length; // nicht alle passen auf den Beamer
   const lastN = useRef(0);
   useEffect(() => { if (armed && nNames > lastN.current) SFX.pop(); lastN.current = nNames; }, [nNames, armed]);
 
@@ -94,8 +96,9 @@ export default function Beamer() {
               <span style={{ fontSize: 22, whiteSpace: 'nowrap' }} className="muted">{state.topicCount} Runden · {state.total} Fragen · <b style={{ color: 'var(--ink)' }}>{state.playerCount} dabei</b></span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignContent: 'flex-start', flex: 1, overflow: 'hidden' }}>
-              {state.names.map((n) => <span key={n} className="chip pop">{n}</span>)}
-              {!state.names.length && <span className="muted" style={{ fontSize: 22 }}>Noch niemand da. Handys raus!</span>}
+              {names.map((n) => <span key={n} className="chip pop">{n}</span>)}
+              {more > 0 && <span className="chip">und {fmt(more)} weitere</span>}
+              {!names.length && <span className="muted" style={{ fontSize: 22 }}>Noch niemand da. Handys raus!</span>}
             </div>
           </>}
 
