@@ -1,0 +1,191 @@
+// Lasttest: simuliert viele Handys, die ein komplettes Quiz durchspielen.
+//
+//   node scripts/loadtest.js                    startet einen eigenen Testserver (Port 3100, leerer Datenordner)
+//   PLAYERS=150 node scripts/loadtest.js        mehr Mitspieler:innen
+//   URL=https://quiz.example.de PASSWORD=… node scripts/loadtest.js   gegen einen laufenden Server
+//
+// Weitere Schalter (Umgebungsvariablen):
+//   SPREAD_MS=3000   Antworten kommen zufällig innerhalb so vieler ms nach Erscheinen der Frage
+//   DROP=0.1         Anteil der Handys, die mitten im Spiel die Verbindung verlieren und zurückkommen
+//   STEP_MS=1500     so lange wartet die simulierte Moderation auf Auflösung und Rangliste, bevor sie weiterklickt
+//
+// Achtung bei URL: der Test spielt dort wirklich ein Quiz durch und setzt das Spiel danach zurück in die Lobby.
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { io } from 'socket.io-client';
+
+const N = Number(process.env.PLAYERS) || 50;
+const SPREAD = Number(process.env.SPREAD_MS ?? 3000);
+const DROP = Number(process.env.DROP ?? 0.1);
+const STEP = Number(process.env.STEP_MS ?? 1500);
+const PASSWORD = process.env.PASSWORD || 'quiz';
+const SPAWN = !process.env.URL;
+const URL = process.env.URL || 'http://localhost:3100';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const now = () => performance.now();
+const pct = (arr, p) => { if (!arr.length) return NaN; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+const ms = (v) => (Number.isFinite(v) ? `${v.toFixed(0)} ms` : '–');
+const stats = (arr) => `p50 ${ms(pct(arr, 0.5))} · p95 ${ms(pct(arr, 0.95))} · max ${ms(Math.max(...arr))} (n=${arr.length})`;
+const connect = () => io(URL, { forceNew: true, transports: ['websocket'], reconnection: false });
+const call = (s, ev, data) => new Promise((res) => s.timeout(10000).emit(ev, data, (err, r) => res(err ? { ok: false, error: 'timeout' } : r)));
+const once = (s, ev) => new Promise((res) => s.once(ev, res));
+
+// ---- Testserver ---------------------------------------------------------------
+let server = null;
+if (SPAWN) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-loadtest-'));
+  server = spawn(process.execPath, ['server/index.js'], {
+    env: { ...process.env, PORT: '3100', DATA_DIR: dataDir, HOST_PASSWORD: PASSWORD, NODE_ENV: 'development' },
+    stdio: ['ignore', 'pipe', 'inherit']
+  });
+  await new Promise((res, rej) => {
+    server.stdout.on('data', (d) => { if (String(d).includes('läuft')) res(); });
+    server.on('exit', (c) => rej(new Error(`Server beendet (${c})`)));
+  });
+}
+
+// Serverlast: /healthz-Antwortzeit zeigt, ob die Event-Loop blockiert; ps liefert CPU und Speicher.
+const health = [], cpu = [], rss = [];
+const sampler = setInterval(async () => {
+  const t = now();
+  try { await fetch(`${URL}/healthz`); health.push(now() - t); } catch { health.push(NaN); }
+  if (server) {
+    try {
+      const [c, r] = execFileSync('ps', ['-o', '%cpu=,rss=', '-p', String(server.pid)]).toString().trim().split(/\s+/).map(Number);
+      cpu.push(c); rss.push(r / 1024);
+    } catch { /* Prozess weg */ }
+  }
+}, 250);
+
+// ---- Moderation ---------------------------------------------------------------
+const host = connect();
+await once(host, 'connect');
+const hostEvent = once(host, 'host'); // kommt noch vor der Bestätigung der Anmeldung
+const auth = await call(host, 'host:auth', { password: PASSWORD });
+if (!auth.ok) { console.error('Moderations-Anmeldung fehlgeschlagen:', auth.error); process.exit(1); }
+const pin = (await hostEvent).pin;
+let hostState = null;
+host.on('state', (s) => { hostState = s; });
+await call(host, 'host:reset');
+console.log(`Server ${URL} · PIN ${pin} · ${N} Handys · Antworten innerhalb ${SPREAD} ms · ${Math.round(DROP * 100)} % Verbindungsabbrüche`);
+
+// ---- Handys -------------------------------------------------------------------
+const joinLat = [], answerLat = [], fanout = [], rejoinLat = [];
+const arrivals = new Map(); // "phase:frage" -> Ankunftszeiten bei den Handys
+const failures = [];
+
+class Bot {
+  constructor(i) { this.i = i; this.name = `Bot ${String(i).padStart(3, '0')}`; this.msgs = 0; this.bytes = 0; this.answered = new Set(); this.me = null; this.state = null; }
+  async open() {
+    this.s = connect();
+    this.s.onAny((ev, payload) => { this.msgs++; this.bytes += JSON.stringify(payload ?? null).length; });
+    this.s.on('me', (m) => { this.me = m; });
+    this.s.on('state', (st) => this.onState(st));
+    await once(this.s, 'connect');
+  }
+  async join() {
+    const t = now();
+    const r = await call(this.s, 'player:join', this.token ? { token: this.token } : { pin, name: this.name });
+    if (!r.ok) throw new Error(`${this.name}: ${r.error}`);
+    this.token = r.token;
+    return now() - t;
+  }
+  onState(st) {
+    this.state = st;
+    // nur die erste Ankunft jeder Phase zählt (danach folgen Updates, z. B. Antwortzähler)
+    const key = `${st.phase}:${st.q ? st.q.i : '-'}`;
+    this.seen ??= new Set();
+    if (!this.seen.has(key)) { this.seen.add(key); if (!arrivals.has(key)) arrivals.set(key, []); arrivals.get(key).push(now()); }
+    if (st.phase === 'question' && st.q && !this.answered.has(st.q.i) && !st.paused) {
+      this.answered.add(st.q.i);
+      const qi = st.q.i;
+      setTimeout(async () => {
+        if (!this.s.connected) return; // gerade offline: diese Frage verpasst
+        const t = now();
+        const r = await call(this.s, 'player:answer', { i: qi, choice: Math.floor(Math.random() * 4) });
+        answerLat.push(now() - t);
+        // abgelehnt ist nur ein Fehler, wenn die Frage noch läuft
+        if (!r.ok && this.state.phase === 'question' && this.state.q?.i === qi) failures.push(`${this.name}: Antwort auf Frage ${qi + 1} abgelehnt`);
+      }, Math.random() * SPREAD);
+    }
+  }
+}
+
+const bots = Array.from({ length: N }, (_, i) => new Bot(i + 1));
+let t0 = now();
+await Promise.all(bots.map((b) => b.open()));
+const connectMs = now() - t0;
+t0 = now();
+for (const lat of await Promise.all(bots.map((b) => b.join()))) joinLat.push(lat);
+console.log(`Verbunden in ${ms(connectMs)}, angemeldet in ${ms(now() - t0)}`);
+await sleep(500);
+if (hostState.playerCount !== N) failures.push(`Lobby zeigt ${hostState.playerCount} statt ${N} Spieler:innen`);
+
+// ---- Spiel --------------------------------------------------------------------
+arrivals.clear();
+const tGame = now();
+let dropped = false;
+const finished = new Promise((resolve) => {
+  host.on('state', async (s) => {
+    if (s.phase === 'final') return resolve();
+    if ((s.phase === 'reveal' || s.phase === 'board') && !s.paused) {
+      await sleep(STEP);
+      if (hostState.phase === s.phase && hostState.q?.i === s.q.i) await call(host, 'host:advance');
+    }
+    // In der zweiten Frage verliert ein Teil der Handys die Verbindung und kommt nach 2 s zurück
+    if (s.phase === 'question' && s.q.i === 1 && !dropped && DROP > 0) {
+      dropped = true;
+      const victims = bots.slice(0, Math.round(N * DROP));
+      victims.forEach((b) => b.s.disconnect());
+      await sleep(2000);
+      await Promise.all(victims.map(async (b) => { await b.open(); rejoinLat.push(await b.join()); }));
+    }
+  });
+});
+const total = hostState.total;
+await call(host, 'host:advance');
+process.stdout.write(`Spiele ${total} Fragen `);
+const progress = setInterval(() => process.stdout.write('.'), 1000);
+await Promise.race([finished, sleep(total * 60000)]);
+clearInterval(progress);
+const gameMs = now() - tGame;
+console.log(` fertig in ${(gameMs / 1000).toFixed(1)} s\n`);
+await sleep(500);
+
+// Fan-out: wie weit liegen die Ankunftszeiten derselben Phase bei allen Handys auseinander?
+for (const [key, times] of arrivals) if (times.length >= N * 0.8 && !key.startsWith('lobby')) fanout.push(Math.max(...times) - Math.min(...times));
+
+// ---- Prüfungen ----------------------------------------------------------------
+const finals = bots.filter((b) => b.state?.phase === 'final').length;
+if (finals !== N) failures.push(`${N - finals} Handys haben die Siegerehrung nicht bekommen`);
+const noScore = bots.filter((b) => !b.me || typeof b.me.score !== 'number').length;
+if (noScore) failures.push(`${noScore} Handys ohne eigenen Punktestand`);
+const lost = bots.filter((b) => b.me && b.me.of !== N).length;
+if (lost) failures.push(`${lost} Handys sehen eine falsche Spielerzahl`);
+const expectedAnswers = N * total - Math.round(N * DROP);
+if (answerLat.length < expectedAnswers * 0.95) failures.push(`nur ${answerLat.length} von ~${expectedAnswers} Antworten abgeschickt`);
+
+const msgs = bots.map((b) => b.msgs), kb = bots.map((b) => b.bytes / 1024);
+console.log('Ergebnis');
+console.log(`  Anmelden           ${stats(joinLat)}`);
+if (rejoinLat.length) console.log(`  Wiederkommen       ${stats(rejoinLat)}`);
+console.log(`  Antwort bestätigt  ${stats(answerLat)}`);
+console.log(`  Phasenwechsel      Streuung über alle Handys ${stats(fanout)}`);
+console.log(`  /healthz           ${stats(health.filter(Number.isFinite))}${health.some((h) => !Number.isFinite(h)) ? ' · AUSFÄLLE!' : ''}`);
+if (cpu.length) console.log(`  Server-CPU         Mittel ${(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(0)} % · Spitze ${Math.max(...cpu).toFixed(0)} %`);
+if (rss.length) console.log(`  Server-Speicher    Spitze ${Math.max(...rss).toFixed(0)} MB`);
+console.log(`  Pro Handy          ${pct(msgs, 0.5)} Nachrichten · ${pct(kb, 0.5).toFixed(0)} KB (≈ ${(pct(kb, 0.5) / (gameMs / 1000)).toFixed(1)} KB/s)`);
+console.log(`  Server gesamt      ${msgs.reduce((a, b) => a + b, 0)} Nachrichten · ${(kb.reduce((a, b) => a + b, 0) / 1024).toFixed(1)} MB rausgeschickt`);
+console.log(failures.length ? `\nPROBLEME:\n  ${failures.slice(0, 20).join('\n  ')}` : '\nKeine Fehler: alle Handys haben jede Phase und die Siegerehrung bekommen.');
+
+// ---- Aufräumen ----------------------------------------------------------------
+clearInterval(sampler);
+await call(host, 'host:reset');
+for (const b of bots) if (b.token) await call(host, 'host:kick', { token: b.token });
+bots.forEach((b) => b.s.disconnect());
+host.disconnect();
+if (server) server.kill();
+process.exit(failures.length ? 1 : 0);
