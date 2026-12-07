@@ -77,7 +77,7 @@ function Live({ auth }) {
         </div>
       </main>
       <aside className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <h3 style={{ fontSize: 20 }}>Mitspieler:innen</h3>
           <span className="muted">{online} online</span>
         </div>
