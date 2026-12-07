@@ -17,6 +17,43 @@ function useScale() {
   return s;
 }
 
+/** Vollbild an/aus. Der Knopf erscheint nur, wenn sich die Maus bewegt; F oder Doppelklick schalten auch um. */
+function useFullscreen(active) {
+  const [full, setFull] = useState(!!document.fullscreenElement);
+  const [awake, setAwake] = useState(false); // Maus kürzlich bewegt
+  const toggle = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  useEffect(() => {
+    const onChange = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    let t = null;
+    const wake = () => { setAwake(true); clearTimeout(t); t = setTimeout(() => setAwake(false), 2500); };
+    const onKey = (e) => {
+      if (e.key !== 'f' && e.key !== 'F') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      toggle();
+    };
+    window.addEventListener('mousemove', wake);
+    window.addEventListener('keydown', onKey);
+    return () => { clearTimeout(t); window.removeEventListener('mousemove', wake); window.removeEventListener('keydown', onKey); };
+  }, [active]);
+  return { full, awake, toggle };
+}
+
+const FullIcon = ({ exit }) => (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {exit
+      ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+      : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
+  </svg>
+);
+
 const Check = ({ size = 34 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#59d499" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="richtig"><path d="M4 12.5l5 5L20 6" /></svg>
 );
@@ -29,6 +66,7 @@ export default function Beamer() {
   const rem = useRemaining(state);
   const scale = useScale();
   const [armed, setArmed] = useState(false);
+  const fs = useFullscreen(armed);
   const [qr, setQr] = useState('');
   const joinUrl = pin ? `${location.origin}/?pin=${pin}` : '';
 
@@ -78,7 +116,12 @@ export default function Beamer() {
   const rightCount = q && q.votes && q.correct !== null ? q.votes[q.correct] : 0;
 
   return (
-    <div className="stage-wrap">
+    <div className="stage-wrap" onDoubleClick={armed ? fs.toggle : undefined}
+      style={{ cursor: armed && !fs.awake ? 'none' : undefined }}>
+      {armed && <button className="btn btn-ghost fs-btn" data-show={fs.awake || undefined} onClick={fs.toggle}
+        onDoubleClick={(e) => e.stopPropagation()} title="Vollbild (Taste F)" aria-label={fs.full ? 'Vollbild beenden' : 'Vollbild'}>
+        <FullIcon exit={fs.full} />{fs.full ? 'Vollbild beenden' : 'Vollbild'}
+      </button>}
       <div className="stage" style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
         <div key={key} className="screen">
           {phase === 'lobby' && <>

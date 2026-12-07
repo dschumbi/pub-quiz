@@ -29,6 +29,9 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical}
 .ans .k{width:60px;height:60px;flex:none;border-radius:12px;background:rgba(18,21,27,.15);display:flex;align-items:center;justify-content:center;font-family:'Archivo Black',sans-serif;font-size:28px}
 .digit{border-radius:50%;color:var(--paper-ink);display:flex;align-items:center;justify-content:center;font-family:'Archivo Black',sans-serif;line-height:1}
 .wipe{display:none}
+.fs-btn{position:fixed;top:16px;right:16px;z-index:20;background:rgba(11,13,17,.75);opacity:0;pointer-events:none;transition:opacity .25s}
+.fs-btn[data-show]{opacity:1;pointer-events:auto}
+.fs-btn:focus-visible{opacity:1;pointer-events:auto}
 .footer-join{position:absolute;right:28px;bottom:18px;font-size:16px;color:var(--mute);font-weight:600}
 .overlay{position:absolute;inset:0;background:rgba(11,13,17,.8);display:flex;align-items:center;justify-content:center;z-index:10}
 

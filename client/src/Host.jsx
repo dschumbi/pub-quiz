@@ -26,6 +26,13 @@ const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 
 const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
 const Icon = ({ d }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 
+/** Beamer-Ansicht als eigenes Fenster ohne Tableiste, zum Rüberziehen auf den Beamer-Bildschirm.
+ *  Ein zweiter Klick holt dasselbe Fenster nach vorn. Die Anmeldung wird dabei mitgegeben. */
+const openBeamer = (e) => {
+  const w = window.open('/beamer', 'quiz-beamer', 'popup,width=1280,height=720');
+  if (w) { e.preventDefault(); w.focus(); } // sonst (Popup blockiert) normal als Tab öffnen
+};
+
 function Live({ auth }) {
   const { state, host } = useStore();
   const rem = useRemaining(state);
@@ -71,7 +78,7 @@ function Live({ auth }) {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h3 style={{ fontSize: 20 }}>Links</h3>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <a className="btn btn-ghost" href="/beamer" target="_blank" rel="noopener">Beamer-Ansicht öffnen</a>
+            <a className="btn btn-ghost" href="/beamer" target="_blank" onClick={openBeamer}>Beamer-Ansicht öffnen</a>
             <span className="muted">Mitspielen: <b style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>{joinUrl}</b> · PIN <b style={{ color: 'var(--ink)' }}>{host.pin}</b></span>
           </div>
         </div>
