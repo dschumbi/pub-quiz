@@ -10,14 +10,24 @@ const FLUSH_MS = 250;
 const RECENT_NAMES = 60; // so viele zuletzt beigetretene Namen zeigt der Beamer in der Lobby
 
 const byName = new Intl.Collator('de').compare; // schneller als localeCompare bei jedem Vergleich
-const newPin = () => String(crypto.randomInt(100000, 1000000));
 
 export class Game {
-  constructor(io, quiz) {
+  /**
+   * @param {object} opts
+   * @param {string} opts.pin    systemweit eindeutige Spiel-PIN (vergibt der GameManager)
+   * @param {string} opts.room   Socket.IO-Raum für Handys, Beamer und Moderation dieses Spiels
+   * @param {string} opts.hostRoom Raum der angemeldeten Moderation des Mandanten
+   */
+  constructor(io, quiz, { pin, room, hostRoom, beamerRoom, maxPlayers = 1000 } = {}) {
+    this.maxPlayers = maxPlayers;
+    this.touched = Date.now(); // letzte Aktivität, für das Aufräumen ungenutzter Spiele
     this.io = io;
     this.quiz = quiz;
     this.players = new Map(); // token -> Spieler:in
-    this.pin = process.env.GAME_PIN && /^\d{4,8}$/.test(process.env.GAME_PIN) ? process.env.GAME_PIN : newPin();
+    this.pin = pin;
+    this.room = room;
+    this.hostRoom = hostRoom;
+    this.beamerRoom = beamerRoom;
     this.timer = null;
     this.flushTimer = null;
     this.lastRanks = new Map();
@@ -112,7 +122,7 @@ export class Game {
     if (String(pin || '').replace(/\D/g, '') !== this.pin) return { ok: false, error: 'Die PIN stimmt nicht.' };
     let base = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 20);
     if (!base) return { ok: false, error: 'Bitte gib einen Namen ein.' };
-    if (this.players.size >= 1000) return { ok: false, error: 'Das Quiz ist voll.' };
+    if (this.players.size >= this.maxPlayers) return { ok: false, error: 'Das Quiz ist voll.' };
     const taken = new Set([...this.players.values()].map((p) => p.name.toLowerCase()));
     let nick = base, k = 2;
     while (taken.has(nick.toLowerCase())) nick = `${base} ${k++}`;
@@ -125,10 +135,14 @@ export class Game {
   disconnect(socketId) {
     for (const p of this.players.values()) if (p.sockets.delete(socketId)) { this.touch(); return; }
   }
+  /** Läuft gerade eine Runde (zwischen Start und Siegerehrung)? */
+  get running() { return !['lobby', 'final'].includes(this.phase); }
+  /** Timer anhalten, z. B. wenn das Spiel aus dem Speicher entfernt wird. */
+  close() { this.stopTimer(); clearTimeout(this.flushTimer); this.flushTimer = null; this.players.clear(); }
   kick(token) {
     const p = this.players.get(token);
     if (!p) return;
-    for (const id of p.sockets) this.io.to(id).emit('kicked');
+    for (const id of p.sockets) { this.io.to(id).emit('kicked'); this.io.in(id).socketsLeave(this.room); }
     this.players.delete(token);
     this.touch();
   }
@@ -207,6 +221,9 @@ export class Game {
     };
   }
 
+  /** Was ein Beamer ohne Anmeldung sehen darf. */
+  beamerState(hs = this.hostState()) { return { pin: hs.pin, players: [], recent: hs.recent }; }
+
   /** Eigenen Stand an ein Handy schicken: nur wenn er sich geändert hat, oder an ein neu verbundenes Gerät. */
   sendMe(p, socketId) {
     if (!this.io) return;
@@ -228,10 +245,11 @@ export class Game {
   emit() {
     clearTimeout(this.flushTimer);
     this.flushTimer = null;
+    this.touched = Date.now();
     if (!this.io) return;
     const ranked = this.ranked();
     this.lastRanks = new Map(ranked.map((p, i) => [p.token, i + 1]));
-    this.io.emit('state', this.publicState(ranked));
+    this.io.to(this.room).emit('state', this.publicState(ranked));
     for (const p of this.players.values()) {
       const me = this.meState(p, this.lastRanks);
       const json = JSON.stringify(me);
@@ -239,6 +257,9 @@ export class Game {
       p.sent = json;
       for (const id of p.sockets) this.io.to(id).emit('me', me);
     }
-    this.io.to('host').emit('host', this.hostState(ranked));
+    const hs = this.hostState(ranked);
+    this.io.to(this.hostRoom).emit('host', hs);
+    // Beamer über den geheimen Link: PIN und Lobby-Namen, aber keine Spieler-Tokens
+    if (this.beamerRoom) this.io.to(this.beamerRoom).emit('host', this.beamerState(hs));
   }
 }

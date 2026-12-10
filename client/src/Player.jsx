@@ -3,6 +3,7 @@ import { socket, useStore, useRemaining, call, fmt, LETTERS, COLORS } from './ne
 import { quip } from './quips.js';
 import { PhoneAnswers } from './Views.jsx';
 import { useWakeLock } from './wakelock.js';
+import { LegalLinks } from './Legal.jsx';
 
 const TOKEN = 'quiz.token';
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -67,7 +68,7 @@ export default function Player() {
 
   let body;
   if (kicked) {
-    body = <div className="center"><h2 style={{ fontSize: 28 }}>Du wurdest entfernt</h2><p style={{ color: 'var(--paper-mute)' }}>Die Moderation hat dich aus dem Quiz genommen. Du kannst mit einem anderen Namen neu beitreten.</p>
+    body = <div className="center"><h2 style={{ fontSize: 28 }}>Du bist nicht mehr im Quiz</h2><p style={{ color: 'var(--paper-mute)' }}>Die Moderation hat dich entfernt oder das Spiel beendet. Du kannst mit einem anderen Namen neu beitreten.</p>
       <button className="btn btn-dark" onClick={() => setKicked(false)}>Neu beitreten</button></div>;
   } else if (!joined) {
     body = (
@@ -79,6 +80,7 @@ export default function Player() {
         <input id="nick" className="input" maxLength={20} autoComplete="nickname" value={name} onChange={(e) => setName(e.target.value)} placeholder="z. B. Sam aus dem Vertrieb" required />
         {error && <p role="alert" style={{ margin: 0, color: '#b3261e', fontWeight: 700 }}>{error}</p>}
         <button className="btn btn-dark" style={{ minHeight: 56, fontSize: 18, marginTop: 6 }} disabled={busy || !connected}>{busy ? 'Moment …' : 'Beitreten'}</button>
+        <LegalLinks color="var(--paper-mute)" />
       </form>
     );
   } else if (!state || !me) {

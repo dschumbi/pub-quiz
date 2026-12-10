@@ -2,7 +2,8 @@
 //
 //   node scripts/loadtest.js                    startet einen eigenen Testserver (Port 3100, leerer Datenordner)
 //   PLAYERS=150 node scripts/loadtest.js        mehr Mitspieler:innen
-//   URL=https://quiz.example.de PASSWORD=… node scripts/loadtest.js   gegen einen laufenden Server
+//   URL=https://quiz.example.de COOKIE=pq_session=… node scripts/loadtest.js   gegen einen laufenden Server
+//     (COOKIE: Sitzungs-Cookie einer angemeldeten Moderation, aus den Entwicklertools des Browsers kopiert)
 //
 // Weitere Schalter (Umgebungsvariablen):
 //   SPREAD_MS=3000   Antworten kommen zufällig innerhalb so vieler ms nach Erscheinen der Frage
@@ -15,12 +16,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { io } from 'socket.io-client';
+import { Store } from '../server/store.js';
+import { Accounts } from '../server/accounts.js';
 
 const N = Number(process.env.PLAYERS) || 50;
 const SPREAD = Number(process.env.SPREAD_MS ?? 3000);
 const DROP = Number(process.env.DROP ?? 0.1);
 const STEP = Number(process.env.STEP_MS ?? 1500);
-const PASSWORD = process.env.PASSWORD || 'quiz';
 const SPAWN = !process.env.URL;
 const URL = process.env.URL || 'http://localhost:3100';
 
@@ -29,7 +31,8 @@ const now = () => performance.now();
 const pct = (arr, p) => { if (!arr.length) return NaN; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const ms = (v) => (Number.isFinite(v) ? `${v.toFixed(0)} ms` : '–');
 const stats = (arr) => `p50 ${ms(pct(arr, 0.5))} · p95 ${ms(pct(arr, 0.95))} · max ${ms(Math.max(...arr))} (n=${arr.length})`;
-const connect = () => io(URL, { forceNew: true, transports: ['websocket'], reconnection: false });
+let COOKIE = process.env.COOKIE || '';
+const connect = (cookie) => io(URL, { forceNew: true, transports: ['websocket'], reconnection: false, extraHeaders: cookie ? { cookie } : {} });
 const call = (s, ev, data) => new Promise((res) => s.timeout(10000).emit(ev, data, (err, r) => res(err ? { ok: false, error: 'timeout' } : r)));
 const once = (s, ev) => new Promise((res) => s.once(ev, res));
 
@@ -37,8 +40,16 @@ const once = (s, ev) => new Promise((res) => s.once(ev, res));
 let server = null;
 if (SPAWN) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-loadtest-'));
+  // Mandant mit Beispiel-Quiz und eine angemeldete Moderation direkt in der Datenbank anlegen
+  const store = new Store(dataDir);
+  const accounts = new Accounts(store);
+  const tenant = store.bootstrap('Lasttest');
+  const { user } = accounts.ensureUser('lasttest@localhost.test');
+  accounts.addMember(tenant, user.id, 'owner');
+  COOKIE = `pq_session=${accounts.createSession(user.id, tenant)}`;
+  store.close();
   server = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, PORT: '3100', DATA_DIR: dataDir, HOST_PASSWORD: PASSWORD, NODE_ENV: 'development' },
+    env: { ...process.env, PORT: '3100', DATA_DIR: dataDir, NODE_ENV: 'development' },
     stdio: ['ignore', 'pipe', 'inherit']
   });
   process.on('exit', () => server.kill()); // auch bei Abbruch keinen Server zurücklassen
@@ -63,10 +74,11 @@ const sampler = setInterval(async () => {
 }, 250);
 
 // ---- Moderation ---------------------------------------------------------------
-const host = connect();
+if (!COOKIE) { console.error('Für URL=… bitte COOKIE=pq_session=… einer angemeldeten Moderation angeben.'); process.exit(1); }
+const host = connect(COOKIE);
 await once(host, 'connect');
 const hostEvent = once(host, 'host'); // kommt noch vor der Bestätigung der Anmeldung
-const auth = await call(host, 'host:auth', { password: PASSWORD });
+const auth = await call(host, 'host:auth');
 if (!auth.ok) { console.error('Moderations-Anmeldung fehlgeschlagen:', auth.error); process.exit(1); }
 const pin = (await hostEvent).pin;
 let hostState = null;

@@ -2,25 +2,8 @@ import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { socket, useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
 import { QuestionView, PhoneAnswers, MiniStage } from './Views.jsx';
-
-export function Login({ title, auth }) {
-  const [pw, setPw] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e) => { e.preventDefault(); setBusy(true); await auth.login(pw); setBusy(false); };
-  return (
-    <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <form onSubmit={submit} className="card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h1 style={{ fontSize: 32 }}>{title}</h1>
-        <div className="field">
-          <label htmlFor="pw">Moderations-Passwort</label>
-          <input id="pw" className="input" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
-        </div>
-        {auth.error && <p role="alert" className="err" style={{ margin: 0 }}>{auth.error}</p>}
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Moment …' : 'Anmelden'}</button>
-      </form>
-    </div>
-  );
-}
+import { AuthGate, TenantSwitch } from './Account.jsx';
+import Team, { BeamerLink, useBeamerKeyOf } from './Team.jsx';
 
 const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 'Frage läuft', reveal: 'Auflösung', board: 'Rangliste', final: 'Siegerehrung' };
 const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
@@ -28,13 +11,9 @@ const Icon = ({ d }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="no
 
 /** Beamer-Ansicht als eigenes Fenster ohne Tableiste, zum Rüberziehen auf den Beamer-Bildschirm.
  *  Ein zweiter Klick holt dasselbe Fenster nach vorn. Die Anmeldung wird dabei mitgegeben. */
-const openBeamer = (e) => {
-  const w = window.open('/beamer', 'quiz-beamer', 'popup,width=1280,height=720');
-  if (w) { e.preventDefault(); w.focus(); } // sonst (Popup blockiert) normal als Tab öffnen
-};
-
 function Live({ auth }) {
   const { state, host } = useStore();
+  const [beamerKey] = useBeamerKeyOf(auth.tenant && auth.tenant.id);
   const rem = useRemaining(state);
   const [msg, setMsg] = useState('');
   const [confirm, setConfirm] = useState(null);
@@ -78,7 +57,7 @@ function Live({ auth }) {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h3 style={{ fontSize: 20 }}>Links</h3>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <a className="btn btn-ghost" href="/beamer" target="_blank" onClick={openBeamer}>Beamer-Ansicht öffnen</a>
+            <BeamerLink beamerKey={beamerKey} />
             <span className="muted">Mitspielen: <b style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>{joinUrl}</b> · PIN <b style={{ color: 'var(--ink)' }}>{host.pin}</b></span>
           </div>
         </div>
@@ -326,7 +305,7 @@ export default function Host() {
   const auth = useHostAuth();
   const { connected } = useStore();
   const [tab, setTab] = useState('live');
-  if (!auth.authed) return <Login title="Moderation" auth={auth} />;
+  if (!auth.authed) return <AuthGate title="Moderation" auth={auth} />;
   return (
     <div className="host">
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
@@ -335,11 +314,13 @@ export default function Host() {
           <div className="tabs" role="tablist">
             <button className="tab" role="tab" aria-selected={tab === 'live'} onClick={() => setTab('live')}>Live</button>
             <button className="tab" role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>Fragen</button>
+            <button className="tab" role="tab" aria-selected={tab === 'team'} onClick={() => setTab('team')}>Team</button>
           </div>
         </div>
         {!connected && <span className="err">Verbindung zum Server weg, verbinde neu …</span>}
+        <TenantSwitch auth={auth} />
       </header>
-      {tab === 'live' ? <Live auth={auth} /> : <Editor auth={auth} />}
+      {tab === 'live' ? <Live auth={auth} /> : tab === 'edit' ? <Editor auth={auth} /> : <Team auth={auth} />}
     </div>
   );
 }
