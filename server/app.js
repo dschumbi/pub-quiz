@@ -7,7 +7,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 import { GameManager } from './games.js';
 import { sanitizeQuiz, newId } from './store.js';
-import { createApi, parseCookies, COOKIE } from './api.js';
+import { createApi, parseCookies, COOKIE, rateLimiter } from './api.js';
 
 const str = (v, n) => String(v ?? '').slice(0, n);
 const reply = (ack, v) => { if (typeof ack === 'function') ack(v); };
@@ -30,8 +30,12 @@ const DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
  * @param {Record<string,string>} [opts.fixedPins] feste PINs je Mandant (GAME_PIN, nur Altbestand)
  * @param {boolean} [opts.prod]
  * @param {string} [opts.dist] Ordner mit dem gebauten Client
+ * @param {{maxGames?: number, maxPlayers?: number, idleMinutes?: number}} [opts.limits]
+ * @param {string[]} [opts.admins] E-Mail-Adressen der Betreiber (Superadmin)
+ * @param {object} [opts.legal] Angaben für Impressum und Datenschutz
  */
-export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'open', fixedPins = {}, prod = false, dist = path.resolve('dist') }) {
+export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'open', fixedPins = {}, prod = false, dist = path.resolve('dist'),
+  limits = {}, admins = [], legal = {} }) {
   const origin = new URL(appUrl).origin;
   const devOrigin = (o) => !prod && DEV_ORIGINS.has(o);
   const app = express();
@@ -43,7 +47,14 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     // Fremde Seiten dürfen keine Verbindung mit unserem Cookie aufbauen
     allowRequest: (req, cb) => { const o = req.headers.origin; cb(null, !o || o === origin || devOrigin(o)); }
   });
-  const games = new GameManager(io);
+  const games = new GameManager(io, limits);
+  const FULL = 'Auf dem Server laufen gerade zu viele Spiele. Bitte versuch es in ein paar Minuten noch mal.';
+  const BLOCKED = 'Dieser Mandant ist gesperrt. Bitte wende dich an den Betreiber.';
+  // Gegen das Durchprobieren von PINs: falsche PINs je IP begrenzen
+  const wrongPin = rateLimiter(20, 5 * 60 * 1000);
+  const ipOf = (socket) => (prod && String(socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim()) || socket.handshake.address;
+  const sweep = setInterval(() => games.sweep((limits.idleMinutes || 30) * 60 * 1000), 5 * 60 * 1000);
+  sweep.unref();
 
   // Pro Mandant im Speicher: Bibliothek, Vorschau-Schlüssel (pro Serverstart) und die gezeigte Vorschau-Frage
   const tenants = new Map();
@@ -84,7 +95,13 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     sessionEnded: (h) => deauth((d) => d.session === h),
     sessionChanged: (h) => deauth((d) => d.session === h),
     userChanged: (id) => deauth((d) => d.userId === id),
-    tenantDeleted: (id) => { deauth((d) => d.tenantId === id); dropBeamers(id); games.remove(id); tenants.delete(id); },
+    tenantDeleted: (id) => { deauth((d) => d.tenantId === id); dropBeamers(id); games.remove(id, { kick: true }); tenants.delete(id); },
+    // Gesperrt: wie gelöscht, nur bleiben die Daten erhalten
+    tenantBlocked: (id) => { deauth((d) => d.tenantId === id); dropBeamers(id); games.remove(id, { kick: true }); tenants.delete(id); },
+    live: () => games.live(),
+    stats: () => games.stats(),
+    isAdmin: (user) => !!user && admins.includes(String(user.email).toLowerCase()),
+    legal,
     gameRunning: (id) => { const g = games.get(id); return !!g && g.running; }
   };
 
@@ -105,8 +122,13 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
 
     socket.on('player:join', (data, ack) => {
       const d = data || {};
-      const game = games.findByToken(d.token) || games.findByPin(d.pin);
-      if (!game) return reply(ack, d.pin ? { ok: false, error: 'Die PIN stimmt nicht.' } : { ok: false, error: 'Dieses Spiel gibt es nicht mehr.' });
+      const known = games.findByToken(d.token);
+      if (!known && d.pin && !wrongPin(ipOf(socket), 0)) return reply(ack, { ok: false, error: 'Zu viele falsche PINs. Bitte warte ein paar Minuten.' });
+      const game = known || games.findByPin(d.pin);
+      if (!game) {
+        if (d.pin) wrongPin(ipOf(socket));
+        return reply(ack, d.pin ? { ok: false, error: 'Die PIN stimmt nicht.' } : { ok: false, error: 'Dieses Spiel gibt es nicht mehr.' });
+      }
       attach(game);
       const res = game.join(socket.id, d);
       if (res.ok) socket.data.token = res.token;
@@ -116,7 +138,9 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     socket.on('beamer:watch', (data, ack) => {
       const t = store.tenantByBeamerKey(data && data.k);
       if (!t) return reply(ack, { ok: false, error: 'Dieser Beamer-Link gilt nicht mehr. Hol dir in der Moderation einen neuen.' });
+      if (store.isBlocked(t.id)) return reply(ack, { ok: false, error: BLOCKED });
       const game = gameOf(ctx(t.id));
+      if (!game) return reply(ack, { ok: false, error: FULL });
       attach(game);
       socket.data.beamerTenant = t.id;
       socket.emit('state', game.publicState());
@@ -133,13 +157,15 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
       const s = accounts.session(parseCookies(socket.handshake.headers.cookie)[COOKIE]);
       if (!s) return reply(ack, { ok: false, error: 'Bitte melde dich an.', login: true });
       if (!s.tenantId) return reply(ack, { ok: false, error: 'Bitte wähle einen Mandanten.', tenant: true });
+      if (store.isBlocked(s.tenantId)) return reply(ack, { ok: false, error: BLOCKED, tenant: true, blocked: true });
+      const game = gameOf(ctx(s.tenantId));
+      if (!game) return reply(ack, { ok: false, error: FULL });
       if (socket.data.tenantId && socket.data.tenantId !== s.tenantId) socket.leave(`h:${socket.data.tenantId}`);
       const c = ctx(s.tenantId);
       socket.data.tenantId = c.id;
       socket.data.session = s.hash;
       socket.data.userId = s.user.id;
       socket.join(`h:${c.id}`);
-      const game = gameOf(c);
       attach(game);
       socket.emit('state', game.publicState());
       socket.emit('host', game.hostState());
@@ -150,8 +176,10 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     const hostOnly = (fn) => (data, ack) => {
       if (!socket.data.tenantId) return reply(ack, { ok: false, error: 'Nicht angemeldet.' });
       const c = ctx(socket.data.tenantId);
+      const game = gameOf(c);
+      if (!game) return reply(ack, { ok: false, error: FULL });
       // fn gibt einen Fehlertext zurück, ein Objekt mit Zusatzdaten oder nichts
-      Promise.resolve(fn(data || {}, c, gameOf(c))).then((r) => reply(ack, typeof r === 'string' ? { ok: false, error: r } : { ok: true, ...(r || {}) }))
+      Promise.resolve(fn(data || {}, c, game)).then((r) => reply(ack, typeof r === 'string' ? { ok: false, error: r } : { ok: true, ...(r || {}) }))
         .catch((e) => { console.error(e); reply(ack, { ok: false, error: 'Serverfehler.' }); });
     };
     const commit = (c) => { store.saveLibrary(c.id, c.lib); io.to(`h:${c.id}`).emit('library', c.lib); };
@@ -219,6 +247,6 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     app, server, io, games,
     /** Spiel eines Mandanten anlegen, damit die PIN gleich beim Start feststeht. */
     warmUp: (tenantId) => gameOf(ctx(tenantId)),
-    close: () => new Promise((resolve) => { for (const t of tenants.keys()) games.remove(t); io.close(() => resolve()); })
+    close: () => new Promise((resolve) => { clearInterval(sweep); for (const t of [...games.byTenant.keys()]) games.remove(t); io.close(() => resolve()); })
   };
 }

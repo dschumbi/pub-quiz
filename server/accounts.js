@@ -23,8 +23,10 @@ export class AccountError extends Error {}
 
 export class Accounts {
   /** @param {import('./store.js').Store} store */
-  constructor(store) {
+  /** @param {{maxTenants?: number}} [limits] */
+  constructor(store, { maxTenants = 1000 } = {}) {
     this.store = store;
+    this.maxTenants = maxTenants;
     this.db = store.db;
   }
 
@@ -120,6 +122,7 @@ export class Accounts {
     const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (!n) throw new AccountError('Bitte gib einen Namen ein.');
     if (this.tenantsOf(userId).filter((t) => t.role === 'owner').length >= 10) throw new AccountError('Mehr als 10 eigene Mandanten gehen nicht.');
+    if (this.store.countTenants() >= this.maxTenants) throw new AccountError('Gerade können keine neuen Mandanten angelegt werden. Bitte versuch es später noch mal.');
     const id = this.store.createTenant(n);
     this.addMember(id, userId, 'owner');
     return id;
@@ -155,6 +158,7 @@ export class Accounts {
     if (!ROLES.includes(role)) throw new AccountError('Unbekannte Rolle.');
     const u = this.userByEmail(e);
     if (u && this.role(u.id, tenantId)) throw new AccountError('Diese Person ist schon dabei.');
+    if (this.members(tenantId).length >= 50) throw new AccountError('Mehr als 50 Leute pro Mandant gehen nicht.');
     if (this.q('SELECT COUNT(*) AS n FROM invites WHERE tenant_id = ? AND accepted_at IS NULL AND expires_at > ?').get(tenantId, Date.now()).n >= 50) {
       throw new AccountError('Zu viele offene Einladungen.');
     }

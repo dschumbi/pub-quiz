@@ -124,7 +124,9 @@ const MIGRATIONS = [
    CREATE INDEX invites_tenant ON invites(tenant_id);`,
   // Geheimer Beamer-Link pro Mandant: öffnet nur die Anzeige, keine Steuerung
   `ALTER TABLE tenants ADD COLUMN beamer_key TEXT;
-   CREATE UNIQUE INDEX tenants_beamer_key ON tenants(beamer_key);`
+   CREATE UNIQUE INDEX tenants_beamer_key ON tenants(beamer_key);`,
+  // Sperre durch den Betreiber (Missbrauch)
+  `ALTER TABLE tenants ADD COLUMN blocked_at INTEGER;`
 ];
 
 export class Store {
@@ -168,6 +170,29 @@ export class Store {
   tenantByBeamerKey(key) {
     if (!key || typeof key !== 'string' || key.length > 64) return null;
     return this.db.prepare('SELECT id, name FROM tenants WHERE beamer_key = ?').get(key) || null;
+  }
+  isBlocked(id) { const r = this.db.prepare('SELECT blocked_at FROM tenants WHERE id = ?').get(id); return !!(r && r.blocked_at); }
+  setBlocked(id, blocked) {
+    return this.db.prepare('UPDATE tenants SET blocked_at = ? WHERE id = ?').run(blocked ? Date.now() : null, id).changes > 0;
+  }
+  countTenants() { return this.db.prepare('SELECT COUNT(*) AS n FROM tenants').get().n; }
+
+  /** Übersicht für den Betreiber: alle Mandanten mit Ownern und Zahlen. */
+  adminOverview() {
+    const tenants = this.db.prepare(`
+      SELECT t.id, t.name, t.created_at AS createdAt, t.blocked_at AS blockedAt,
+        (SELECT COUNT(*) FROM memberships m WHERE m.tenant_id = t.id) AS members,
+        (SELECT COUNT(*) FROM quizzes q WHERE q.tenant_id = t.id) AS quizzes,
+        (SELECT group_concat(u.email, ', ') FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = t.id AND m.role = 'owner') AS owners,
+        (SELECT MAX(u.last_login_at) FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = t.id) AS lastLogin
+      FROM tenants t ORDER BY t.created_at DESC`).all();
+    const n = (sql) => this.db.prepare(sql).get(Date.now()).n;
+    return {
+      tenants,
+      users: this.db.prepare('SELECT COUNT(*) AS n FROM users').get().n,
+      sessions: n('SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?'),
+      newUsers7d: n('SELECT COUNT(*) AS n FROM users WHERE created_at > ? - 604800000')
+    };
   }
   deleteTenant(id) { return this.db.prepare('DELETE FROM tenants WHERE id = ?').run(id).changes > 0; }
 

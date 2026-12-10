@@ -42,6 +42,10 @@ Mandanten und ihre Quizze liegen in `data/pubquiz.db` (SQLite, eingebaut in Node
 Jeder Mandant hat seine eigene Quiz-Bibliothek und höchstens ein Spiel gleichzeitig; die Spiel-PIN
 ist systemweit eindeutig, darüber finden die Handys ihr Spiel. Beim ersten Start wird eine vorhandene
 `quizzes.json` in den ersten Mandanten übernommen (die Datei bleibt als Sicherung liegen).
+Sicherung: täglich nach `data/backups/pubquiz-JJJJ-MM-TT.db`, die letzten 7 bleiben. Zum Wiederherstellen
+Server stoppen, Sicherung als `data/pubquiz.db` kopieren (`-wal`/`-shm` daneben löschen), starten.
+Spiele ohne Verbindung werden nach 30 Minuten aus dem Speicher genommen, ihre PIN wird frei.
+
 Konten: Login per E-Mail-Link (15 Minuten, einmal gültig), Sitzung als HttpOnly-Cookie (30 Tage),
 Rollen Owner und Redaktion. Tokens werden nur als SHA-256 gespeichert.
 
@@ -59,6 +63,10 @@ Rollen Owner und Redaktion. Tokens werden nur als SHA-256 gespeichert.
    | `SIGNUP` | `open` (Standard) oder `closed`: neue Konten nur per Einladung |
    | `OWNER_EMAIL` | wird beim Start Owner des ersten Mandanten, solange der noch niemanden hat |
    | `GAME_PIN` | optional: feste PIN für den ersten Mandanten |
+   | `ADMIN_EMAILS` | Betreiber (kommagetrennt): Seite `/admin` mit allen Mandanten, Sperren, Löschen |
+   | `OPERATOR_NAME`, `OPERATOR_ADDRESS`, `OPERATOR_EMAIL` | Impressum und Datenschutz; Adresszeilen mit `\|` trennen (`Straße 1\|12345 Ort`). Fehlen sie, bleibt die Registrierung in Produktion geschlossen |
+   | `OPERATOR_PHONE`, `OPERATOR_REPRESENTATIVE`, `OPERATOR_REGISTER`, `OPERATOR_VAT_ID` | optional fürs Impressum |
+   | `MAX_GAMES`, `MAX_PLAYERS`, `MAX_TENANTS` | Obergrenzen (Standard 50 Spiele gleichzeitig, 300 Handys pro Spiel, 1000 Mandanten) |
 
    `HOST_PASSWORD` wird nicht mehr gebraucht.
 4. **Persistent Storage** auf `/app/data` legen, damit Quizze (`pubquiz.db`) Neustarts überleben.

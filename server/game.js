@@ -12,7 +12,9 @@ export class Game {
    * @param {string} opts.room   Socket.IO-Raum für Handys, Beamer und Moderation dieses Spiels
    * @param {string} opts.hostRoom Raum der angemeldeten Moderation des Mandanten
    */
-  constructor(io, quiz, { pin, room, hostRoom } = {}) {
+  constructor(io, quiz, { pin, room, hostRoom, maxPlayers = 300 } = {}) {
+    this.maxPlayers = maxPlayers;
+    this.touched = Date.now(); // letzte Aktivität, für das Aufräumen ungenutzter Spiele
     this.io = io;
     this.quiz = quiz;
     this.players = new Map(); // token -> Spieler:in
@@ -111,7 +113,7 @@ export class Game {
     if (String(pin || '').replace(/\D/g, '') !== this.pin) return { ok: false, error: 'Die PIN stimmt nicht.' };
     let base = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 20);
     if (!base) return { ok: false, error: 'Bitte gib einen Namen ein.' };
-    if (this.players.size >= 300) return { ok: false, error: 'Das Quiz ist voll.' };
+    if (this.players.size >= this.maxPlayers) return { ok: false, error: 'Das Quiz ist voll.' };
     const taken = new Set([...this.players.values()].map((p) => p.name.toLowerCase()));
     let nick = base, k = 2;
     while (taken.has(nick.toLowerCase())) nick = `${base} ${k++}`;
@@ -207,6 +209,7 @@ export class Game {
   }
 
   emit() {
+    this.touched = Date.now();
     if (!this.io) return;
     this.io.to(this.room).emit('state', this.publicState());
     const ranks = this.ranks();

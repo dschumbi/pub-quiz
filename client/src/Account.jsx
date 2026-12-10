@@ -1,6 +1,7 @@
 // Anmeldung per E-Mail-Link, Bestätigung, Einladung annehmen, Mandant anlegen oder wählen.
 import { useEffect, useState } from 'react';
 import { api, reloadAll } from './net.js';
+import { LegalLinks } from './Legal.jsx';
 
 const NEXT = 'quiz.next';
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* privat */ } };
@@ -13,6 +14,7 @@ function Card({ title, children }) {
       <div className="card" style={{ width: '100%', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <h1 style={{ fontSize: 30 }}>{title}</h1>
         {children}
+        <LegalLinks />
       </div>
     </div>
   );
@@ -163,7 +165,8 @@ export function TenantSwitch({ auth }) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { api('GET', '/me').then((r) => r.ok && setTenants(r.tenants)); }, [auth.tenant && auth.tenant.id]);
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => { api('GET', '/me').then((r) => { if (r.ok) { setTenants(r.tenants); setAdmin(!!r.admin); } }); }, [auth.tenant && auth.tenant.id]);
   const change = async (id) => {
     if (id === '+') { setAdding(true); return; }
     const r = await api('POST', '/session/tenant', { tenantId: id });
@@ -189,6 +192,7 @@ export function TenantSwitch({ auth }) {
         </select>}
       {error && <span className="err" role="alert">{error}</span>}
       <span className="muted" style={{ fontSize: 14 }}>{auth.user && auth.user.email} · {ROLE[auth.role] || ''}</span>
+      {admin && <a className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 14 }} href="/admin">Betreiber</a>}
       <LogoutButton small />
     </div>
   );

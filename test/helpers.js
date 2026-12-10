@@ -7,15 +7,15 @@ import { Store } from '../server/store.js';
 import { Accounts } from '../server/accounts.js';
 import { createQuizServer } from '../server/app.js';
 
-export async function startTestServer({ signup = 'open' } = {}) {
+export async function startTestServer({ signup = 'open', limits = {}, admins = [], legal = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-test-'));
   const store = new Store(dir);
-  const accounts = new Accounts(store);
+  const accounts = new Accounts(store, limits);
   const mails = [];
   const mailer = { send: async (m) => { mails.push(m); } };
   // appUrl wird nach dem Start auf den echten Port gesetzt; bis dahin ein Platzhalter
   let url = 'http://127.0.0.1';
-  const srv = createQuizServer({ store, accounts, mailer, appUrl: 'http://127.0.0.1:1', signup, dist: dir });
+  const srv = createQuizServer({ store, accounts, mailer, appUrl: 'http://127.0.0.1:1', signup, dist: dir, limits, admins, legal });
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${srv.server.address().port}`;
   const sockets = [];

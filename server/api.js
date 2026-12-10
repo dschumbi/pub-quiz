@@ -23,12 +23,13 @@ export function rateLimiter(max, windowMs) {
   const hits = new Map();
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.reset < now) hits.delete(k); }, windowMs);
   sweep.unref();
-  return (key) => {
+  // add = 0 prüft nur, ohne zu zählen
+  return (key, add = 1) => {
     const now = Date.now();
     let h = hits.get(key);
     if (!h || h.reset < now) { h = { n: 0, reset: now + windowMs }; hits.set(key, h); }
-    h.n++;
-    return h.n <= max;
+    h.n += add;
+    return add ? h.n <= max : h.n < max;
   };
 }
 
@@ -82,12 +83,13 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
   const needTenant = (req, res, role) => {
     if (!needUser(req, res)) return false;
     if (!req.session.tenantId) { fail(res, 409, 'Bitte wähle zuerst einen Mandanten.'); return false; }
+    if (store.isBlocked(req.session.tenantId)) { fail(res, 423, 'Dieser Mandant ist gesperrt. Bitte wende dich an den Betreiber.'); return false; }
     if (role === 'owner' && req.session.role !== 'owner') { fail(res, 403, 'Das dürfen nur Owner.'); return false; }
     return true;
   };
   const me = (s) => {
     const tenants = accounts.tenantsOf(s.user.id);
-    return { ok: true, user: s.user, tenants, current: tenants.find((t) => t.id === s.tenantId) || null };
+    return { ok: true, user: s.user, admin: hooks.isAdmin(s.user), tenants, current: tenants.find((t) => t.id === s.tenantId) || null };
   };
 
   // ---- Login ----------------------------------------------------------------------
@@ -229,6 +231,36 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
       setCookie(res, accounts.createSession(r.user.id, r.tenantId));
     }
     res.json({ ok: true, tenantId: r.tenantId });
+  }));
+
+  // ---- Impressum und Datenschutz (öffentlich) ----------------------------------------
+  api.get('/legal', (_req, res) => res.json({ ok: true, ...hooks.legal }));
+
+  // ---- Betreiber (Superadmin, per ADMIN_EMAILS) ---------------------------------------
+  const needAdmin = (req, res) => {
+    if (!needUser(req, res)) return false;
+    if (!hooks.isAdmin(req.session.user)) { fail(res, 403, 'Nur für den Betreiber.'); return false; }
+    return true;
+  };
+  api.get('/admin/overview', wrap((req, res) => {
+    if (!needAdmin(req, res)) return;
+    const o = store.adminOverview();
+    const live = hooks.live();
+    res.json({ ok: true, ...o, games: hooks.stats(), tenants: o.tenants.map((t) => ({ ...t, live: live[t.id] || null })) });
+  }));
+  api.post('/admin/tenants/:id/block', wrap((req, res) => {
+    if (!needAdmin(req, res)) return;
+    const blocked = !!(req.body && req.body.blocked);
+    if (!store.setBlocked(req.params.id, blocked)) return fail(res, 404, 'Diesen Mandanten gibt es nicht.');
+    if (blocked) hooks.tenantBlocked(req.params.id);
+    res.json({ ok: true });
+  }));
+  api.delete('/admin/tenants/:id', wrap((req, res) => {
+    if (!needAdmin(req, res)) return;
+    if (!store.isBlocked(req.params.id)) return fail(res, 409, 'Erst sperren, dann löschen.');
+    if (!store.deleteTenant(req.params.id)) return fail(res, 404, 'Diesen Mandanten gibt es nicht.');
+    hooks.tenantDeleted(req.params.id);
+    res.json({ ok: true });
   }));
 
   api.use((_req, res) => fail(res, 404, 'Gibt es nicht.'));
