@@ -1,7 +1,7 @@
 // HTTP-API für Konten: Login per E-Mail-Link, Mandanten anlegen und wechseln, Mitglieder und Einladungen.
 // Schutz: Sitzung als HttpOnly-Cookie (SameSite=Lax), schreibende Aufrufe nur als JSON und von der eigenen Origin.
 import express from 'express';
-import { AccountError, normEmail, SESSION_TTL } from './accounts.js';
+import { AccountError, normEmail, SESSION_TTL, hash } from './accounts.js';
 import { loginMail, inviteMail } from './mail.js';
 
 export const COOKIE = 'pq_session';
@@ -55,6 +55,12 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
   const clearCookie = (res) => res.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`);
   const fail = (res, status, error) => res.status(status).json({ ok: false, error });
 
+  // Mailfehler (z. B. falsche SMTP-Zugangsdaten) kurz loggen und als verständliche Meldung zurückgeben
+  const MAIL_FAILED = 'Die Mail konnte gerade nicht verschickt werden. Bitte versuch es später noch mal.';
+  const sendMail = async (m) => {
+    try { await mailer.send(m); return true; } catch (e) { console.error(`[mail] Versand an ${m.to} fehlgeschlagen: ${e.code || ''} ${e.response || e.message}`); return false; }
+  };
+
   api.use(express.json({ limit: '16kb' }));
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -101,7 +107,7 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
     if (signup === 'open' || accounts.userByEmail(email)) {
       const raw = accounts.issueLoginToken(email);
       const m = loginMail(`${appUrl}/login/bestaetigen?t=${raw}`);
-      await mailer.send({ to: email, ...m });
+      if (!(await sendMail({ to: email, ...m }))) return fail(res, 502, MAIL_FAILED);
     }
     res.json({ ok: true });
   }));
@@ -191,7 +197,10 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
     const raw = accounts.invite(req.session.tenantId, email, role, req.session.user.id);
     const t = store.tenant(req.session.tenantId);
     const u = req.session.user;
-    await mailer.send({ to: normEmail(email), ...inviteMail(`${appUrl}/einladung?t=${raw}`, t.name, u.name || u.email) });
+    if (!(await sendMail({ to: normEmail(email), ...inviteMail(`${appUrl}/einladung?t=${raw}`, t.name, u.name || u.email) }))) {
+      accounts.revokeInvite(req.session.tenantId, hash(raw));
+      return fail(res, 502, MAIL_FAILED);
+    }
     res.json({ ok: true, invites: accounts.invites(req.session.tenantId) });
   }));
   api.delete('/tenant/invites/:id', wrap((req, res) => {

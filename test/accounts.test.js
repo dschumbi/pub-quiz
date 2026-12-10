@@ -222,3 +222,19 @@ test('Herkunft: eigener Host erlaubt (auch ohne passende APP_URL), fremder nicht
   assert.equal(await result(good), 'ok');
   bad.close(); good.close();
 });
+
+test('Mailfehler: verständliche Meldung, Einladung wird nicht angelegt', async () => {
+  const s = await startTestServer();
+  try {
+    const c = s.client();
+    await c.login('mailfehler@x.test');
+    await c.req('POST', '/tenants', { name: 'Mailfehler' });
+    s.mails.push = () => { throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', response: '535 Authentication credentials invalid' }); };
+    const r = await c.req('POST', '/auth/request', { email: 'mailfehler@x.test' });
+    assert.equal(r.status, 502);
+    assert.match(r.error, /nicht verschickt/);
+    const inv = await c.req('POST', '/tenant/invites', { email: 'neu@x.test' });
+    assert.equal(inv.status, 502);
+    assert.deepEqual((await c.req('GET', '/tenant/members')).invites, []);
+  } finally { await s.close(); }
+});
