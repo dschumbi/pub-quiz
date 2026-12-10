@@ -69,12 +69,22 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
       socket.emit('auth:changed');
     }
   };
+  // Beamer, die über den geheimen Link zuschauen, abmelden (Link neu erzeugt oder Mandant gelöscht)
+  const dropBeamers = (tenantId) => {
+    for (const socket of io.of('/').sockets.values()) {
+      if (socket.data.beamerTenant !== tenantId) continue;
+      if (socket.data.game) { socket.leave(socket.data.game.room); socket.data.game = null; }
+      socket.data.beamerTenant = null;
+      socket.emit('auth:changed');
+    }
+  };
   const hooks = {
+    beamerKeyChanged: dropBeamers,
     devOrigin,
     sessionEnded: (h) => deauth((d) => d.session === h),
     sessionChanged: (h) => deauth((d) => d.session === h),
     userChanged: (id) => deauth((d) => d.userId === id),
-    tenantDeleted: (id) => { deauth((d) => d.tenantId === id); games.remove(id); tenants.delete(id); },
+    tenantDeleted: (id) => { deauth((d) => d.tenantId === id); dropBeamers(id); games.remove(id); tenants.delete(id); },
     gameRunning: (id) => { const g = games.get(id); return !!g && g.running; }
   };
 
@@ -101,6 +111,17 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
       const res = game.join(socket.id, d);
       if (res.ok) socket.data.token = res.token;
       reply(ack, res);
+    });
+    // Beamer über den geheimen Link: Spielstand und PIN, aber keine Spieler-Tokens und keine Steuerung
+    socket.on('beamer:watch', (data, ack) => {
+      const t = store.tenantByBeamerKey(data && data.k);
+      if (!t) return reply(ack, { ok: false, error: 'Dieser Beamer-Link gilt nicht mehr. Hol dir in der Moderation einen neuen.' });
+      const game = gameOf(ctx(t.id));
+      attach(game);
+      socket.data.beamerTenant = t.id;
+      socket.emit('state', game.publicState());
+      socket.emit('host', { pin: game.pin, players: [] });
+      reply(ack, { ok: true, tenant: t.name });
     });
     socket.on('player:answer', (data, ack) => {
       const game = socket.data.game;

@@ -157,23 +157,38 @@ export function AuthGate({ auth, title }) {
   return <Card title={title}>{auth.error ? <p className="err">{auth.error}</p> : <p className="muted" style={{ margin: 0 }}>Verbinde …</p>}</Card>;
 }
 
-/** Mandantenwechsel in der Kopfzeile der Moderation. */
+/** Mandantenwechsel und neuer Mandant in der Kopfzeile der Moderation. */
 export function TenantSwitch({ auth }) {
   const [tenants, setTenants] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
   useEffect(() => { api('GET', '/me').then((r) => r.ok && setTenants(r.tenants)); }, [auth.tenant && auth.tenant.id]);
   const change = async (id) => {
+    if (id === '+') { setAdding(true); return; }
     const r = await api('POST', '/session/tenant', { tenantId: id });
-    if (r.ok) reloadAll();
+    if (r.ok) reloadAll(); else setError(r.error || 'Hat nicht geklappt.');
+  };
+  const create = async (e) => {
+    e.preventDefault();
+    const r = await api('POST', '/tenants', { name });
+    if (r.ok) reloadAll(); else setError(r.error || 'Hat nicht geklappt.');
   };
   if (!auth.tenant) return null;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-      {tenants && tenants.length > 1
-        ? <select className="input" aria-label="Mandant" style={{ width: 'auto', fontWeight: 700 }} value={auth.tenant.id} onChange={(e) => change(e.target.value)}>
-          {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-        : <b>{auth.tenant.name}</b>}
-      <span className="muted" style={{ fontSize: 14 }}>{auth.user && auth.user.email}</span>
+      {adding
+        ? <form onSubmit={create} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input className="input" aria-label="Name des neuen Mandanten" placeholder="Name des neuen Mandanten" maxLength={60} autoFocus value={name} onChange={(e) => setName(e.target.value)} required style={{ width: 220 }} />
+          <button className="btn btn-primary" style={{ padding: '6px 12px', fontSize: 14 }}>Anlegen</button>
+          <button type="button" className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 14 }} onClick={() => { setAdding(false); setError(''); }}>Abbrechen</button>
+        </form>
+        : <select className="input" aria-label="Mandant" style={{ width: 'auto', fontWeight: 700 }} value={auth.tenant.id} onChange={(e) => change(e.target.value)}>
+          {(tenants || [auth.tenant]).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <option value="+">+ Neuer Mandant …</option>
+        </select>}
+      {error && <span className="err" role="alert">{error}</span>}
+      <span className="muted" style={{ fontSize: 14 }}>{auth.user && auth.user.email} · {ROLE[auth.role] || ''}</span>
       <LogoutButton small />
     </div>
   );

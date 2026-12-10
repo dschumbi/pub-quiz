@@ -82,3 +82,19 @@ export function useHostAuth() {
   }, []);
   return { ...a, authed: a.status === 'ok' };
 }
+
+/** Beamer über den geheimen Link (/beamer?k=…): nur Anzeige, keine Anmeldung nötig. */
+export function useBeamerKey(k) {
+  const [a, setA] = useState({ status: 'loading', error: '', tenantName: '' });
+  useEffect(() => {
+    const watch = async () => {
+      const res = await call('beamer:watch', { k });
+      setA(res.ok ? { status: 'ok', error: '', tenantName: res.tenant } : { status: 'error', error: res.error || 'Beamer-Link ungültig.', tenantName: '' });
+    };
+    socket.on('connect', watch);
+    socket.on('auth:changed', watch);
+    if (socket.connected) watch();
+    return () => { socket.off('connect', watch); socket.off('auth:changed', watch); };
+  }, [k]);
+  return { ...a, authed: a.status === 'ok' };
+}

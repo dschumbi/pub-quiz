@@ -173,3 +173,38 @@ test('Mandant löschen beendet Spiel und Moderation', async () => {
   assert.equal(t.srv.games.findByPin(pin), null);
   assert.equal(t.store.tenant(W), null);
 });
+
+test('Beamer-Link: nur Anzeige, keine Tokens, neu erzeugen sperrt alten Link', async () => {
+  const o = t.client();
+  await o.login('beamer@x.test');
+  const T = (await o.req('POST', '/tenants', { name: 'Beamer GmbH' })).current.id;
+  const { key } = await o.req('GET', '/tenant/beamer');
+  assert.ok(key && key.length >= 20);
+  assert.equal((await o.req('GET', '/tenant/beamer')).key, key, 'bleibt stabil');
+
+  const phone = await t.open();
+
+  const b = await t.open(); // ohne Cookie
+  const hostEv = next(b, 'host');
+  const w = await call(b, 'beamer:watch', { k: key });
+  assert.ok(w.ok);
+  assert.equal(w.tenant, 'Beamer GmbH');
+  const h = await hostEv;
+  assert.equal(h.pin, t.srv.games.get(T).pin);
+  assert.deepEqual(h.players, []);
+  assert.equal((await call(b, 'host:advance')).ok, false, 'Beamer darf nicht steuern');
+  assert.equal((await call(await t.open(), 'beamer:watch', { k: 'falsch' })).ok, false);
+
+  // Spielstand kommt an
+  const pin = t.srv.games.get(T).pin;
+  const st = next(b, 'state', (s) => s.names.includes('Pia'));
+  assert.ok((await call(phone, 'player:join', { pin, name: 'Pia' })).ok);
+  await st;
+
+  // Redaktion darf Link sehen, aber nicht neu erzeugen; Owner erzeugt neu -> Beamer fliegt raus
+  const changed = next(b, 'auth:changed');
+  const r = await o.req('POST', '/tenant/beamer', {});
+  assert.notEqual(r.key, key);
+  await changed;
+  assert.equal((await call(await t.open(), 'beamer:watch', { k: key })).ok, false);
+});

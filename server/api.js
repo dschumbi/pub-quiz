@@ -164,6 +164,18 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
     res.json(me(accounts.session(parseCookies(req.headers.cookie)[COOKIE])));
   }));
 
+  // ---- Beamer-Link -----------------------------------------------------------------
+  api.get('/tenant/beamer', wrap((req, res) => {
+    if (!needTenant(req, res)) return;
+    res.json({ ok: true, key: store.beamerKey(req.session.tenantId) });
+  }));
+  api.post('/tenant/beamer', wrap((req, res) => {
+    if (!needTenant(req, res, 'owner')) return;
+    const key = store.rotateBeamerKey(req.session.tenantId);
+    hooks.beamerKeyChanged(req.session.tenantId);
+    res.json({ ok: true, key });
+  }));
+
   // ---- Mitglieder und Einladungen -----------------------------------------------------
   api.get('/tenant/members', wrap((req, res) => {
     if (!needTenant(req, res)) return;

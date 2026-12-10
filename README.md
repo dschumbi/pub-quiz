@@ -8,8 +8,8 @@ Themenrunden, automatischer Ablauf, Rangliste, Siegerehrung, Game-Show-Effekte u
 | Adresse   | Für wen          | Was                                                                  |
 |-----------|------------------|----------------------------------------------------------------------|
 | `/`       | Mitspieler:innen | PIN und Namen eingeben, dann am Handy antworten                      |
-| `/beamer` | Beamer           | Lobby mit QR-Code und PIN, Fragen, Auflösung, Rangliste, Siegerehrung |
-| `/host`   | Moderation       | Fragen und Zeiten pflegen, Spiel starten, pausieren, Leute entfernen |
+| `/beamer` | Beamer           | Lobby mit QR-Code und PIN, Fragen, Auflösung, Rangliste, Siegerehrung. Ohne Anmeldung über den geheimen Beamer-Link (`/beamer?k=…`, unter „Team“) |
+| `/host`   | Moderation       | Fragen und Zeiten pflegen, Spiel starten, pausieren, Leute entfernen; Tab „Team“: einladen, Rollen, Beamer-Link, Mandant, eigenes Konto |
 
 `/beamer` und `/host` brauchen eine Anmeldung per E-Mail-Link (Magic Link, kein Passwort).
 Wer sich zum ersten Mal anmeldet, legt einen eigenen Mandanten (Firma/Team) an; Owner laden weitere
@@ -69,6 +69,6 @@ ein Neustart während des Spiels setzt die laufende Runde zurück (die Fragen bl
 
 ## Am Abend
 
-- Beamer-Rechner: `/beamer` öffnen, anmelden, „Mit Ton starten“ (geht in Vollbild).
+- Beamer-Rechner: Beamer-Link aus der Moderation öffnen (Tab „Team“ oder „Live“), „Mit Ton starten“ (geht in Vollbild).
 - Moderation am Laptop oder Handy: `/host` → „Live“ → „Quiz starten“, sobald alle drin sind.
 - Wer die Verbindung verliert, kommt automatisch mit seinem Punktestand zurück.

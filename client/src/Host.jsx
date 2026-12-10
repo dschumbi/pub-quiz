@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { socket, useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
 import { QuestionView, PhoneAnswers, MiniStage } from './Views.jsx';
 import { AuthGate, TenantSwitch } from './Account.jsx';
+import Team, { BeamerLink, useBeamerKeyOf } from './Team.jsx';
 
 const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 'Frage läuft', reveal: 'Auflösung', board: 'Rangliste', final: 'Siegerehrung' };
 const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
@@ -10,6 +11,7 @@ const Icon = ({ d }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="no
 
 function Live({ auth }) {
   const { state, host } = useStore();
+  const [beamerKey] = useBeamerKeyOf(auth.tenant && auth.tenant.id);
   const rem = useRemaining(state);
   const [msg, setMsg] = useState('');
   const [confirm, setConfirm] = useState(null);
@@ -53,7 +55,7 @@ function Live({ auth }) {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h3 style={{ fontSize: 20 }}>Links</h3>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <a className="btn btn-ghost" href="/beamer" target="_blank" rel="noopener">Beamer-Ansicht öffnen</a>
+            <BeamerLink beamerKey={beamerKey} />
             <span className="muted">Mitspielen: <b style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>{joinUrl}</b> · PIN <b style={{ color: 'var(--ink)' }}>{host.pin}</b></span>
           </div>
         </div>
@@ -310,12 +312,13 @@ export default function Host() {
           <div className="tabs" role="tablist">
             <button className="tab" role="tab" aria-selected={tab === 'live'} onClick={() => setTab('live')}>Live</button>
             <button className="tab" role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>Fragen</button>
+            <button className="tab" role="tab" aria-selected={tab === 'team'} onClick={() => setTab('team')}>Team</button>
           </div>
         </div>
         {!connected && <span className="err">Verbindung zum Server weg, verbinde neu …</span>}
         <TenantSwitch auth={auth} />
       </header>
-      {tab === 'live' ? <Live auth={auth} /> : <Editor auth={auth} />}
+      {tab === 'live' ? <Live auth={auth} /> : tab === 'edit' ? <Editor auth={auth} /> : <Team auth={auth} />}
     </div>
   );
 }

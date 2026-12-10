@@ -121,7 +121,10 @@ const MIGRATIONS = [
      expires_at INTEGER NOT NULL,
      accepted_at INTEGER
    );
-   CREATE INDEX invites_tenant ON invites(tenant_id);`
+   CREATE INDEX invites_tenant ON invites(tenant_id);`,
+  // Geheimer Beamer-Link pro Mandant: öffnet nur die Anzeige, keine Steuerung
+  `ALTER TABLE tenants ADD COLUMN beamer_key TEXT;
+   CREATE UNIQUE INDEX tenants_beamer_key ON tenants(beamer_key);`
 ];
 
 export class Store {
@@ -150,6 +153,21 @@ export class Store {
     const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (!n) return false;
     return this.db.prepare('UPDATE tenants SET name = ? WHERE id = ?').run(n, id).changes > 0;
+  }
+  /** Beamer-Schlüssel des Mandanten; entsteht beim ersten Abruf. */
+  beamerKey(id) {
+    const r = this.db.prepare('SELECT beamer_key FROM tenants WHERE id = ?').get(id);
+    if (!r) return null;
+    return r.beamer_key || this.rotateBeamerKey(id);
+  }
+  rotateBeamerKey(id) {
+    const key = crypto.randomBytes(18).toString('base64url');
+    this.db.prepare('UPDATE tenants SET beamer_key = ? WHERE id = ?').run(key, id);
+    return key;
+  }
+  tenantByBeamerKey(key) {
+    if (!key || typeof key !== 'string' || key.length > 64) return null;
+    return this.db.prepare('SELECT id, name FROM tenants WHERE beamer_key = ?').get(key) || null;
   }
   deleteTenant(id) { return this.db.prepare('DELETE FROM tenants WHERE id = ?').run(id).changes > 0; }
 

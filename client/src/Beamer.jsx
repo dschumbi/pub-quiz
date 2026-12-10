@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { useStore, useRemaining, useHostAuth, fmt, LETTERS, COLORS } from './net.js';
+import { useStore, useRemaining, useHostAuth, useBeamerKey, fmt, LETTERS, COLORS } from './net.js';
 import { AuthGate } from './Account.jsx';
 import { QuestionView } from './Views.jsx';
 import { useWakeLock } from './wakelock.js';
@@ -21,9 +21,15 @@ const Check = ({ size = 34 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#59d499" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="richtig"><path d="M4 12.5l5 5L20 6" /></svg>
 );
 
-export default function Beamer() {
+const BEAMER_KEY = new URLSearchParams(location.search).get('k') || '';
+
+function BeamerByLogin() { return <BeamerView auth={useHostAuth()} />; }
+function BeamerByKey() { return <BeamerView auth={useBeamerKey(BEAMER_KEY)} />; }
+/** /beamer?k=… läuft ohne Anmeldung über den geheimen Link des Mandanten, /beamer mit Login. */
+export default function Beamer() { return BEAMER_KEY ? <BeamerByKey /> : <BeamerByLogin />; }
+
+function BeamerView({ auth }) {
   const { state, host: hs } = useStore();
-  const auth = useHostAuth();
   useWakeLock(auth.authed); // kein Bildschirmschoner während des Quiz
   const pin = hs ? hs.pin : '';
   const rem = useRemaining(state);
@@ -68,7 +74,11 @@ export default function Beamer() {
     setArmed(true);
   };
 
-  if (!auth.authed) return <AuthGate title="Beamer-Ansicht" auth={auth} />;
+  if (!auth.authed) {
+    if (auth.status === 'error') return <AuthGate title="Beamer-Ansicht" auth={auth} />;
+    if (BEAMER_KEY) return <div className="stage-wrap"><div className="center"><p className="muted">Verbinde mit dem Quiz …</p></div></div>;
+    return <AuthGate title="Beamer-Ansicht" auth={auth} />;
+  }
   if (!state) return <div className="stage-wrap"><div className="center"><p className="muted">Verbinde mit dem Quiz …</p></div></div>;
 
   const host = location.host;
