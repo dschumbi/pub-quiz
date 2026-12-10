@@ -2,25 +2,7 @@ import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { socket, useStore, useRemaining, useHostAuth, call, fmt, LETTERS, COLORS } from './net.js';
 import { QuestionView, PhoneAnswers, MiniStage } from './Views.jsx';
-
-export function Login({ title, auth }) {
-  const [pw, setPw] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e) => { e.preventDefault(); setBusy(true); await auth.login(pw); setBusy(false); };
-  return (
-    <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <form onSubmit={submit} className="card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h1 style={{ fontSize: 32 }}>{title}</h1>
-        <div className="field">
-          <label htmlFor="pw">Moderations-Passwort</label>
-          <input id="pw" className="input" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
-        </div>
-        {auth.error && <p role="alert" className="err" style={{ margin: 0 }}>{auth.error}</p>}
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Moment …' : 'Anmelden'}</button>
-      </form>
-    </div>
-  );
-}
+import { AuthGate, TenantSwitch } from './Account.jsx';
 
 const PHASE = { lobby: 'Lobby: Leute treten bei', count: 'Countdown', question: 'Frage läuft', reveal: 'Auflösung', board: 'Rangliste', final: 'Siegerehrung' };
 const NEXT = { lobby: 'Quiz starten', count: 'Countdown überspringen', question: 'Jetzt auflösen', reveal: 'Zur Rangliste', board: 'Weiter', final: 'Zurück zur Lobby' };
@@ -319,7 +301,7 @@ export default function Host() {
   const auth = useHostAuth();
   const { connected } = useStore();
   const [tab, setTab] = useState('live');
-  if (!auth.authed) return <Login title="Moderation" auth={auth} />;
+  if (!auth.authed) return <AuthGate title="Moderation" auth={auth} />;
   return (
     <div className="host">
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
@@ -331,6 +313,7 @@ export default function Host() {
           </div>
         </div>
         {!connected && <span className="err">Verbindung zum Server weg, verbinde neu …</span>}
+        <TenantSwitch auth={auth} />
       </header>
       {tab === 'live' ? <Live auth={auth} /> : <Editor auth={auth} />}
     </div>

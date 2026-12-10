@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { useStore, useRemaining, useHostAuth, fmt, LETTERS, COLORS } from './net.js';
-import { Login } from './Host.jsx';
+import { AuthGate } from './Account.jsx';
 import { QuestionView } from './Views.jsx';
 import { useWakeLock } from './wakelock.js';
 import { SFX } from './sfx.js';
@@ -68,7 +68,7 @@ export default function Beamer() {
     setArmed(true);
   };
 
-  if (!auth.authed) return <Login title="Beamer-Ansicht" auth={auth} />;
+  if (!auth.authed) return <AuthGate title="Beamer-Ansicht" auth={auth} />;
   if (!state) return <div className="stage-wrap"><div className="center"><p className="muted">Verbinde mit dem Quiz …</p></div></div>;
 
   const host = location.host;

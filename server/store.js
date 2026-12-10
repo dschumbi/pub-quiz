@@ -79,7 +79,49 @@ const MIGRATIONS = [
      data TEXT NOT NULL,
      updated_at INTEGER NOT NULL
    );
-   CREATE INDEX quizzes_tenant ON quizzes(tenant_id, position);`
+   CREATE INDEX quizzes_tenant ON quizzes(tenant_id, position);`,
+  // Persönliche Konten mit Login per E-Mail-Link. Tokens und Sitzungs-IDs liegen nur als SHA-256 vor.
+  `CREATE TABLE users (
+     id TEXT PRIMARY KEY,
+     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     name TEXT NOT NULL DEFAULT '',
+     created_at INTEGER NOT NULL,
+     last_login_at INTEGER
+   );
+   CREATE TABLE memberships (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     role TEXT NOT NULL CHECK (role IN ('owner', 'editor')),
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, tenant_id)
+   );
+   CREATE INDEX memberships_tenant ON memberships(tenant_id);
+   CREATE TABLE login_tokens (
+     hash TEXT PRIMARY KEY,
+     email TEXT NOT NULL COLLATE NOCASE,
+     expires_at INTEGER NOT NULL,
+     used_at INTEGER,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE sessions (
+     hash TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     tenant_id TEXT REFERENCES tenants(id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX sessions_user ON sessions(user_id);
+   CREATE TABLE invites (
+     hash TEXT PRIMARY KEY,
+     tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     email TEXT NOT NULL COLLATE NOCASE,
+     role TEXT NOT NULL CHECK (role IN ('owner', 'editor')),
+     invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL,
+     accepted_at INTEGER
+   );
+   CREATE INDEX invites_tenant ON invites(tenant_id);`
 ];
 
 export class Store {
@@ -103,6 +145,13 @@ export class Store {
     this.db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); this.db.exec('COMMIT'); return r; } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
+
+  renameTenant(id, name) {
+    const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!n) return false;
+    return this.db.prepare('UPDATE tenants SET name = ? WHERE id = ?').run(n, id).changes > 0;
+  }
+  deleteTenant(id) { return this.db.prepare('DELETE FROM tenants WHERE id = ?').run(id).changes > 0; }
 
   tenants() { return this.db.prepare('SELECT id, name, created_at AS createdAt FROM tenants ORDER BY created_at, id').all(); }
   tenant(id) { return this.db.prepare('SELECT id, name, created_at AS createdAt FROM tenants WHERE id = ?').get(id) || null; }

@@ -4,7 +4,9 @@ import Player from './Player.jsx';
 import Beamer from './Beamer.jsx';
 import Host from './Host.jsx';
 import Preview from './Preview.jsx';
+import { ConfirmLogin, AcceptInvite } from './Account.jsx';
 
 const path = location.pathname.replace(/\/+$/, '');
-const View = path === '/beamer' ? Beamer : path === '/host' ? Host : path === '/vorschau' ? Preview : Player;
+const ROUTES = { '/beamer': Beamer, '/host': Host, '/vorschau': Preview, '/login/bestaetigen': ConfirmLogin, '/einladung': AcceptInvite };
+const View = ROUTES[path] || Player;
 createRoot(document.getElementById('root')).render(<View />);

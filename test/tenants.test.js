@@ -4,38 +4,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { io as connect } from 'socket.io-client';
 import { Store } from '../server/store.js';
-import { createQuizServer } from '../server/app.js';
+import { startTestServer, call, next, quiz } from './helpers.js';
 
-const quiz = (name, answerSec = 5) => ({ name, settings: { answerSec, revealSec: 3, boardSec: 3 },
-  topics: [{ name: `${name} Runde`, questions: [{ text: `${name}?`, answers: ['a', 'b', 'c', 'd'], correct: 1 }] }] });
-
-let dir, store, srv, url, A, B;
-const sockets = [];
-const open = () => new Promise((resolve) => {
-  const s = connect(url, { transports: ['websocket'], forceNew: true });
-  sockets.push(s);
-  s.on('connect', () => resolve(s));
-});
-const call = (s, ev, d) => new Promise((r) => s.emit(ev, d, r));
-const next = (s, ev, pred = () => true) => new Promise((resolve, reject) => {
-  const t = setTimeout(() => reject(new Error(`kein ${ev}`)), 3000);
-  const f = (x) => { if (pred(x)) { clearTimeout(t); s.off(ev, f); resolve(x); } };
-  s.on(ev, f);
-});
+let t, A, B, ca, cb;
 
 before(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-test-'));
-  store = new Store(dir);
-  A = store.createTenant('Firma A', { quizzes: [quiz('A-Quiz')] });
-  B = store.createTenant('Firma B', { quizzes: [quiz('B-Quiz')] });
-  const pw = { a: A, b: B };
-  srv = createQuizServer({ store, authenticate: ({ password }) => (pw[password] ? { tenantId: pw[password] } : { error: 'Falsches Passwort.' }), dist: dir });
-  await new Promise((r) => srv.server.listen(0, r));
-  url = `http://127.0.0.1:${srv.server.address().port}`;
+  t = await startTestServer();
+  // zwei Firmen, je eine Owner:in, angemeldet per Magic Link
+  ca = t.client(); cb = t.client();
+  await ca.login('anna@a.test');
+  await cb.login('bert@b.test');
+  A = (await ca.req('POST', '/tenants', { name: 'Firma A' })).current.id;
+  B = (await cb.req('POST', '/tenants', { name: 'Firma B' })).current.id;
+  t.store.saveLibrary(A, { quizzes: [quiz('A-Quiz')] });
+  t.store.saveLibrary(B, { quizzes: [quiz('B-Quiz')] });
 });
-after(async () => { sockets.forEach((s) => s.close()); await srv.close(); srv.server.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+after(() => t.close());
+const open = (c) => (c ? c.socket() : t.open());
 
 test('Bootstrap übernimmt quizzes.json in den ersten Mandanten', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-boot-'));
@@ -51,6 +37,7 @@ test('Bootstrap übernimmt quizzes.json in den ersten Mandanten', () => {
 });
 
 test('Quiz-IDs bleiben systemweit eindeutig', () => {
+  const store = t.store;
   const libB = store.loadLibrary(B);
   const stolen = { active: libB.active, quizzes: [{ ...libB.quizzes[0], name: 'Klau' }] };
   const C = store.createTenant('Firma C', stolen);
@@ -61,14 +48,15 @@ test('Quiz-IDs bleiben systemweit eindeutig', () => {
 });
 
 test('zwei Mandanten parallel', async () => {
-  const hostA = await open(), hostB = await open();
-  const ra = await call(hostA, 'host:auth', { password: 'a' });
-  const rb = await call(hostB, 'host:auth', { password: 'b' });
+  const store = t.store, srv = t.srv;
+  const hostA = await open(ca), hostB = await open(cb);
+  const ra = await call(hostA, 'host:auth');
+  const rb = await call(hostB, 'host:auth');
   assert.ok(ra.ok && rb.ok);
   assert.equal(ra.library.quizzes[0].name, 'A-Quiz');
   assert.equal(rb.library.quizzes[0].name, 'B-Quiz');
   assert.notEqual(ra.previewKey, rb.previewKey);
-  assert.equal((await call(await open(), 'host:auth', { password: 'x' })).ok, false);
+  assert.equal((await call(await open(), 'host:auth')).ok, false, 'ohne Cookie keine Moderation');
 
   const pinA = srv.games.get(A).pin, pinB = srv.games.get(B).pin;
   assert.notEqual(pinA, pinB);

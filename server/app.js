@@ -7,6 +7,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 import { GameManager } from './games.js';
 import { sanitizeQuiz, newId } from './store.js';
+import { createApi, parseCookies, COOKIE } from './api.js';
 
 const str = (v, n) => String(v ?? '').slice(0, n);
 const reply = (ack, v) => { if (typeof ack === 'function') ack(v); };
@@ -17,19 +18,31 @@ export const safeEqual = (a, b) => {
   return crypto.timingSafeEqual(x, y);
 };
 
+const DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+
 /**
  * @param {object} opts
  * @param {import('./store.js').Store} opts.store
- * @param {(data: object) => Promise<{tenantId?: string, error?: string}>|{tenantId?: string, error?: string}} opts.authenticate
- *        prüft die Anmeldung der Moderation und nennt den Mandanten
+ * @param {import('./accounts.js').Accounts} opts.accounts
+ * @param {{send: Function}} opts.mailer
+ * @param {string} opts.appUrl öffentliche Adresse (für Links in Mails und die Origin-Prüfung)
+ * @param {'open'|'closed'} [opts.signup]
  * @param {Record<string,string>} [opts.fixedPins] feste PINs je Mandant (GAME_PIN, nur Altbestand)
  * @param {boolean} [opts.prod]
  * @param {string} [opts.dist] Ordner mit dem gebauten Client
  */
-export function createQuizServer({ store, authenticate, fixedPins = {}, prod = false, dist = path.resolve('dist') }) {
+export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'open', fixedPins = {}, prod = false, dist = path.resolve('dist') }) {
+  const origin = new URL(appUrl).origin;
+  const devOrigin = (o) => !prod && DEV_ORIGINS.has(o);
   const app = express();
+  if (prod) app.set('trust proxy', 1); // hinter dem Proxy von Coolify: echte IP für die Rate-Limits
   const server = http.createServer(app);
-  const io = new Server(server, { maxHttpBufferSize: 256 * 1024, cors: prod ? undefined : { origin: true } });
+  const io = new Server(server, {
+    maxHttpBufferSize: 256 * 1024,
+    cors: prod ? undefined : { origin: true, credentials: true },
+    // Fremde Seiten dürfen keine Verbindung mit unserem Cookie aufbauen
+    allowRequest: (req, cb) => { const o = req.headers.origin; cb(null, !o || o === origin || devOrigin(o)); }
+  });
   const games = new GameManager(io);
 
   // Pro Mandant im Speicher: Bibliothek, Vorschau-Schlüssel (pro Serverstart) und die gezeigte Vorschau-Frage
@@ -46,7 +59,27 @@ export function createQuizServer({ store, authenticate, fixedPins = {}, prod = f
   const gameOf = (c) => games.forTenant(c.id, activeQuiz(c), { pin: fixedPins[c.id] });
   const byPreviewKey = (k) => [...tenants.values()].find((c) => safeEqual(k, c.previewKey)) || null;
 
+  // Moderation abmelden, ohne die Verbindung zu trennen; der Client meldet sich mit 'auth:changed' neu an
+  const deauth = (pred) => {
+    for (const socket of io.of('/').sockets.values()) {
+      if (!socket.data.tenantId || !pred(socket.data)) continue;
+      socket.leave(`h:${socket.data.tenantId}`);
+      if (socket.data.game) { socket.leave(socket.data.game.room); socket.data.game = null; }
+      socket.data.tenantId = null;
+      socket.emit('auth:changed');
+    }
+  };
+  const hooks = {
+    devOrigin,
+    sessionEnded: (h) => deauth((d) => d.session === h),
+    sessionChanged: (h) => deauth((d) => d.session === h),
+    userChanged: (id) => deauth((d) => d.userId === id),
+    tenantDeleted: (id) => { deauth((d) => d.tenantId === id); games.remove(id); tenants.delete(id); },
+    gameRunning: (id) => { const g = games.get(id); return !!g && g.running; }
+  };
+
   app.get('/healthz', (_req, res) => res.json({ ok: true, ...games.stats() }));
+  app.use('/api', createApi({ accounts, store, mailer, appUrl, signup, hooks }));
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   app.use((_req, res) => res.sendFile(path.join(dist, 'index.html')));
 
@@ -74,19 +107,22 @@ export function createQuizServer({ store, authenticate, fixedPins = {}, prod = f
       reply(ack, { ok: !!game && game.answer(socket.data.token, Number(data && data.i), Number(data && data.choice)) });
     });
 
-    socket.on('host:auth', async (data, ack) => {
-      let r;
-      try { r = await authenticate(data || {}); } catch (e) { console.error(e); r = { error: 'Serverfehler.' }; }
-      if (!r || !r.tenantId) return reply(ack, { ok: false, error: (r && r.error) || 'Anmeldung fehlgeschlagen.' });
-      if (socket.data.tenantId && socket.data.tenantId !== r.tenantId) socket.leave(`h:${socket.data.tenantId}`);
-      const c = ctx(r.tenantId);
+    // Moderation und Beamer: Sitzung aus dem Cookie beim Verbindungsaufbau, bei jedem Aufruf frisch aus der Datenbank
+    socket.on('host:auth', (_data, ack) => {
+      const s = accounts.session(parseCookies(socket.handshake.headers.cookie)[COOKIE]);
+      if (!s) return reply(ack, { ok: false, error: 'Bitte melde dich an.', login: true });
+      if (!s.tenantId) return reply(ack, { ok: false, error: 'Bitte wähle einen Mandanten.', tenant: true });
+      if (socket.data.tenantId && socket.data.tenantId !== s.tenantId) socket.leave(`h:${socket.data.tenantId}`);
+      const c = ctx(s.tenantId);
       socket.data.tenantId = c.id;
+      socket.data.session = s.hash;
+      socket.data.userId = s.user.id;
       socket.join(`h:${c.id}`);
       const game = gameOf(c);
       attach(game);
       socket.emit('state', game.publicState());
       socket.emit('host', game.hostState());
-      reply(ack, { ok: true, library: c.lib, previewKey: c.previewKey });
+      reply(ack, { ok: true, library: c.lib, previewKey: c.previewKey, user: s.user, role: s.role, tenant: store.tenant(c.id) });
     });
 
     // Für Moderationsbefehle: Mandant, Bibliothek und Spiel dieses Sockets

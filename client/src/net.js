@@ -38,33 +38,47 @@ export const fmt = (n) => Number(n || 0).toLocaleString('de-DE');
 export const LETTERS = ['A', 'B', 'C', 'D'];
 export const COLORS = ['#ff6b4a', '#ffc531', '#4cb6ff', '#59d499'];
 
-const PW = 'quiz.pw';
-/** Anmeldung für Moderation und Beamer. Das Passwort bleibt nur in diesem Tab gespeichert. */
+/** JSON-Aufruf an die Konto-API; liefert immer ein Objekt mit ok und ggf. error. */
+export async function api(method, path, body) {
+  try {
+    const res = await fetch('/api' + path, {
+      method,
+      credentials: 'same-origin',
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    const j = await res.json().catch(() => ({ ok: false, error: 'Keine Antwort vom Server.' }));
+    return { status: res.status, ...j };
+  } catch {
+    return { ok: false, error: 'Keine Verbindung zum Server.' };
+  }
+}
+
+/** Nach Login oder Mandantenwechsel neu laden: die Socket-Verbindung nimmt das Cookie nur beim Aufbau mit. */
+export const LOGIN_SIGNAL = 'quiz.login';
+export const reloadAll = () => { try { localStorage.setItem(LOGIN_SIGNAL, String(Date.now())); } catch { /* privat */ } location.reload(); };
+
+/**
+ * Anmeldung für Moderation und Beamer über die Sitzung (Cookie).
+ * status: 'loading' | 'login' (nicht angemeldet) | 'tenant' (angemeldet, kein Mandant gewählt) | 'ok'
+ */
 export function useHostAuth() {
-  const [authed, setAuthed] = useState(false);
-  const [library, setLibrary] = useState(null);
-  const [error, setError] = useState('');
-  const [previewKey, setPreviewKey] = useState('');
+  const [a, setA] = useState({ status: 'loading', library: null, previewKey: '', user: null, role: null, tenant: null, error: '' });
   useEffect(() => {
     const auth = async () => {
-      let pw = null;
-      try { pw = sessionStorage.getItem(PW); } catch { /* privat */ }
-      if (!pw) return;
-      const res = await call('host:auth', { password: pw });
-      if (res.ok) { setAuthed(true); setLibrary(res.library); setPreviewKey(res.previewKey || ''); } else { setAuthed(false); setError(res.error || ''); }
+      const res = await call('host:auth');
+      if (res.ok) setA({ status: 'ok', library: res.library, previewKey: res.previewKey || '', user: res.user, role: res.role, tenant: res.tenant, error: '' });
+      else setA((x) => ({ ...x, status: res.tenant ? 'tenant' : 'login', error: res.login || res.tenant ? '' : res.error || '' }));
     };
-    const onLibrary = (l) => setLibrary(l);
+    const onLibrary = (l) => setA((x) => ({ ...x, library: l }));
+    // In einem anderen Tab angemeldet (Link aus der Mail): hier neu laden, damit die Verbindung das Cookie hat
+    const onStorage = (e) => { if (e.key === LOGIN_SIGNAL) location.reload(); };
     socket.on('connect', auth);
+    socket.on('auth:changed', auth);
     socket.on('library', onLibrary);
+    window.addEventListener('storage', onStorage);
     if (socket.connected) auth();
-    return () => { socket.off('connect', auth); socket.off('library', onLibrary); };
+    return () => { socket.off('connect', auth); socket.off('auth:changed', auth); socket.off('library', onLibrary); window.removeEventListener('storage', onStorage); };
   }, []);
-  const login = async (password) => {
-    setError('');
-    const res = await call('host:auth', { password });
-    if (!res.ok) { setError(res.error || 'Anmeldung fehlgeschlagen.'); return; }
-    try { sessionStorage.setItem(PW, password); } catch { /* privat */ }
-    setAuthed(true); setLibrary(res.library); setPreviewKey(res.previewKey || '');
-  };
-  return { authed, library, error, login, previewKey };
+  return { ...a, authed: a.status === 'ok' };
 }

@@ -11,7 +11,9 @@ Themenrunden, automatischer Ablauf, Rangliste, Siegerehrung, Game-Show-Effekte u
 | `/beamer` | Beamer           | Lobby mit QR-Code und PIN, Fragen, Auflösung, Rangliste, Siegerehrung |
 | `/host`   | Moderation       | Fragen und Zeiten pflegen, Spiel starten, pausieren, Leute entfernen |
 
-`/beamer` und `/host` brauchen das Moderations-Passwort (`HOST_PASSWORD`).
+`/beamer` und `/host` brauchen eine Anmeldung per E-Mail-Link (Magic Link, kein Passwort).
+Wer sich zum ersten Mal anmeldet, legt einen eigenen Mandanten (Firma/Team) an; Owner laden weitere
+Leute per Mail ein.
 
 ## Ablauf einer Frage
 
@@ -27,7 +29,8 @@ npm install
 npm run dev        # Server auf :3000, Client mit Hot-Reload auf http://localhost:5173
 ```
 
-Lokal ist das Moderations-Passwort `quiz`, wenn `HOST_PASSWORD` nicht gesetzt ist.
+Mails gehen lokal an [Mailpit](https://mailpit.axllent.org) (`mailpit` starten, Postfach unter
+http://localhost:8025). Ohne laufendes Mailpit schlägt der Versand fehl.
 
 ```bash
 npm test           # u. a. zwei Mandanten spielen parallel, nichts darf beim anderen landen
@@ -39,14 +42,25 @@ Mandanten und ihre Quizze liegen in `data/pubquiz.db` (SQLite, eingebaut in Node
 Jeder Mandant hat seine eigene Quiz-Bibliothek und höchstens ein Spiel gleichzeitig; die Spiel-PIN
 ist systemweit eindeutig, darüber finden die Handys ihr Spiel. Beim ersten Start wird eine vorhandene
 `quizzes.json` in den ersten Mandanten übernommen (die Datei bleibt als Sicherung liegen).
-Übergangsweise meldet sich die Moderation mit `HOST_PASSWORD` an und landet im ersten Mandanten;
-persönliche Konten mit Login per E-Mail-Link folgen.
+Konten: Login per E-Mail-Link (15 Minuten, einmal gültig), Sitzung als HttpOnly-Cookie (30 Tage),
+Rollen Owner und Redaktion. Tokens werden nur als SHA-256 gespeichert.
 
 ## Auf Coolify deployen
 
 1. In Coolify: **New Resource → Public/Private Repository** (dieses GitHub-Repo), Build Pack **Dockerfile**.
 2. Port **3000** freigeben und eine Domain zuweisen (z. B. `quiz.example.de`).
-3. Umgebungsvariablen: `HOST_PASSWORD` (Pflicht), optional `GAME_PIN` für eine feste PIN.
+3. Umgebungsvariablen:
+
+   | Variable | Bedeutung |
+   |---|---|
+   | `APP_URL` | öffentliche Adresse, z. B. `https://pubquiz.applico.de` (Pflicht: Links in Mails, Herkunftsprüfung) |
+   | `SMTP_URL` | Mailversand, Resend: `smtps://resend:<API-Key>@smtp.resend.com:465` |
+   | `MAIL_FROM` | Absender, z. B. `Pub-Quiz <quiz@applico.de>` (Domain muss bei Resend verifiziert sein) |
+   | `SIGNUP` | `open` (Standard) oder `closed`: neue Konten nur per Einladung |
+   | `OWNER_EMAIL` | wird beim Start Owner des ersten Mandanten, solange der noch niemanden hat |
+   | `GAME_PIN` | optional: feste PIN für den ersten Mandanten |
+
+   `HOST_PASSWORD` wird nicht mehr gebraucht.
 4. **Persistent Storage** auf `/app/data` legen, damit Quizze (`pubquiz.db`) Neustarts überleben.
 5. Deployen. Health-Check: `/healthz`.
 
