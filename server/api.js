@@ -62,7 +62,7 @@ export function createApi({ accounts, store, mailer, appUrl, signup = 'open', ho
     // Gegen CSRF: nur JSON (erzwingt bei fremden Seiten einen CORS-Preflight) und nur von der eigenen Origin
     if (!req.is('application/json')) return fail(res, 415, 'Bitte als JSON senden.');
     const o = req.get('origin');
-    if (o && o !== origin && !hooks.devOrigin(o)) return fail(res, 403, 'Falsche Herkunft.');
+    if (o && o !== origin && !hooks.devOrigin(o) && !hooks.sameHost(o, req.get('host'))) return fail(res, 403, 'Falsche Herkunft.');
     next();
   });
   // Sitzung aus dem Cookie

@@ -208,3 +208,17 @@ test('Beamer-Link: nur Anzeige, keine Tokens, neu erzeugen sperrt alten Link', a
   await changed;
   assert.equal((await call(await t.open(), 'beamer:watch', { k: key })).ok, false);
 });
+
+test('Herkunft: eigener Host erlaubt (auch ohne passende APP_URL), fremder nicht', async () => {
+  const c = t.client();
+  const host = new URL(t.url).host;
+  assert.equal((await c.req('POST', '/auth/request', { email: 'same@host.test' }, { origin: `http://${host}` })).ok, true);
+  assert.equal((await c.req('POST', '/auth/request', { email: 'same@host.test' }, { origin: 'https://boese.example' })).status, 403);
+  const { io: connect } = await import('socket.io-client');
+  const bad = connect(t.url, { transports: ['websocket'], forceNew: true, extraHeaders: { origin: 'https://boese.example' } });
+  const good = connect(t.url, { transports: ['websocket'], forceNew: true, extraHeaders: { origin: `http://${host}` } });
+  const result = (s) => new Promise((r) => { s.on('connect', () => r('ok')); s.on('connect_error', () => r('abgelehnt')); });
+  assert.equal(await result(bad), 'abgelehnt');
+  assert.equal(await result(good), 'ok');
+  bad.close(); good.close();
+});

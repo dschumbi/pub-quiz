@@ -19,6 +19,8 @@ export const safeEqual = (a, b) => {
 };
 
 const DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+/** Herkunft gehört zum selben Host, über den die Anfrage kam (fremde Seiten haben einen anderen Host). */
+export const sameHost = (o, host) => { try { return !!host && new URL(o).host === host; } catch { return false; } };
 
 /**
  * @param {object} opts
@@ -45,7 +47,7 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     maxHttpBufferSize: 256 * 1024,
     cors: prod ? undefined : { origin: true, credentials: true },
     // Fremde Seiten dürfen keine Verbindung mit unserem Cookie aufbauen
-    allowRequest: (req, cb) => { const o = req.headers.origin; cb(null, !o || o === origin || devOrigin(o)); }
+    allowRequest: (req, cb) => { const o = req.headers.origin; cb(null, !o || o === origin || devOrigin(o) || sameHost(o, req.headers.host)); }
   });
   const games = new GameManager(io, limits);
   const FULL = 'Auf dem Server laufen gerade zu viele Spiele. Bitte versuch es in ein paar Minuten noch mal.';
@@ -90,6 +92,7 @@ export function createQuizServer({ store, accounts, mailer, appUrl, signup = 'op
     }
   };
   const hooks = {
+    sameHost,
     beamerKeyChanged: dropBeamers,
     devOrigin,
     sessionEnded: (h) => deauth((d) => d.session === h),
