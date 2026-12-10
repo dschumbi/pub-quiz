@@ -5,14 +5,20 @@ import crypto from 'node:crypto';
 const COUNT_MS = 4000; // Countdown 3, 2, 1, 0: je eine Sekunde
 const LIVE = ['count', 'question', 'reveal', 'board'];
 
-const newPin = () => String(crypto.randomInt(100000, 1000000));
-
 export class Game {
-  constructor(io, quiz) {
+  /**
+   * @param {object} opts
+   * @param {string} opts.pin    systemweit eindeutige Spiel-PIN (vergibt der GameManager)
+   * @param {string} opts.room   Socket.IO-Raum für Handys, Beamer und Moderation dieses Spiels
+   * @param {string} opts.hostRoom Raum der angemeldeten Moderation des Mandanten
+   */
+  constructor(io, quiz, { pin, room, hostRoom } = {}) {
     this.io = io;
     this.quiz = quiz;
     this.players = new Map(); // token -> Spieler:in
-    this.pin = process.env.GAME_PIN && /^\d{4,8}$/.test(process.env.GAME_PIN) ? process.env.GAME_PIN : newPin();
+    this.pin = pin;
+    this.room = room;
+    this.hostRoom = hostRoom;
     this.timer = null;
     this.run = 0; // zählt Spieldurchläufe, damit Handys alte Antworten nicht weiterverwenden
     this.toLobby();
@@ -117,10 +123,14 @@ export class Game {
   disconnect(socketId) {
     for (const p of this.players.values()) if (p.sockets.delete(socketId)) { this.emit(); return; }
   }
+  /** Läuft gerade eine Runde (zwischen Start und Siegerehrung)? */
+  get running() { return !['lobby', 'final'].includes(this.phase); }
+  /** Timer anhalten, z. B. wenn das Spiel aus dem Speicher entfernt wird. */
+  close() { this.stopTimer(); this.players.clear(); }
   kick(token) {
     const p = this.players.get(token);
     if (!p) return;
-    for (const id of p.sockets) this.io.to(id).emit('kicked');
+    for (const id of p.sockets) { this.io.to(id).emit('kicked'); this.io.in(id).socketsLeave(this.room); }
     this.players.delete(token);
     this.emit();
   }
@@ -198,9 +208,9 @@ export class Game {
 
   emit() {
     if (!this.io) return;
-    this.io.emit('state', this.publicState());
+    this.io.to(this.room).emit('state', this.publicState());
     const ranks = this.ranks();
     for (const p of this.players.values()) for (const id of p.sockets) this.io.to(id).emit('me', this.meState(p, ranks));
-    this.io.to('host').emit('host', this.hostState());
+    this.io.to(this.hostRoom).emit('host', this.hostState());
   }
 }

@@ -29,12 +29,25 @@ npm run dev        # Server auf :3000, Client mit Hot-Reload auf http://localhos
 
 Lokal ist das Moderations-Passwort `quiz`, wenn `HOST_PASSWORD` nicht gesetzt ist.
 
+```bash
+npm test           # u. a. zwei Mandanten spielen parallel, nichts darf beim anderen landen
+```
+
+## Daten und Mandanten
+
+Mandanten und ihre Quizze liegen in `data/pubquiz.db` (SQLite, eingebaut in Node ab 22.13).
+Jeder Mandant hat seine eigene Quiz-Bibliothek und höchstens ein Spiel gleichzeitig; die Spiel-PIN
+ist systemweit eindeutig, darüber finden die Handys ihr Spiel. Beim ersten Start wird eine vorhandene
+`quizzes.json` in den ersten Mandanten übernommen (die Datei bleibt als Sicherung liegen).
+Übergangsweise meldet sich die Moderation mit `HOST_PASSWORD` an und landet im ersten Mandanten;
+persönliche Konten mit Login per E-Mail-Link folgen.
+
 ## Auf Coolify deployen
 
 1. In Coolify: **New Resource → Public/Private Repository** (dieses GitHub-Repo), Build Pack **Dockerfile**.
 2. Port **3000** freigeben und eine Domain zuweisen (z. B. `quiz.example.de`).
 3. Umgebungsvariablen: `HOST_PASSWORD` (Pflicht), optional `GAME_PIN` für eine feste PIN.
-4. **Persistent Storage** auf `/app/data` legen, damit die Fragen Neustarts überleben.
+4. **Persistent Storage** auf `/app/data` legen, damit Quizze (`pubquiz.db`) Neustarts überleben.
 5. Deployen. Health-Check: `/healthz`.
 
 Wichtig: genau **eine** Instanz laufen lassen. Der Spielstand liegt im Speicher des Servers;
